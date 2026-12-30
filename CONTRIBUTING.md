@@ -8,7 +8,7 @@ Thank you for helping make **Mind Anchor** better! Contributions, bug reports, U
    ```bash
    git checkout -b feat/short-description
    ```
-2. Open the project in Android Studio (JDK 17+, Android SDK 37).
+2. Open the project in Android Studio (JDK 21+, Android SDK 37).
 3. Make sure your changes support **Android 11 (API 30)** and newer without breaking offline-first privacy.
 
 ## Guidelines
