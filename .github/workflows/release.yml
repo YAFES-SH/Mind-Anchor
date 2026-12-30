@@ -1,9 +1,21 @@
-name: Release
+name: Build & Publish APK Release
 
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+        default: 'v1.0.0'
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +28,21 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+            PRERELEASE="${{ github.event.inputs.prerelease }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            PRERELEASE="false"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -26,32 +53,63 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
       - name: Decode upload keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "Missing KEYSTORE_BASE64 secret. Configure signing secrets in Settings -> Secrets and variables -> Actions."
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret. Add RELEASE_KEYSTORE_BASE64, KEYSTORE_PASSWORD, and KEY_PASSWORD under Settings -> Secrets and variables -> Actions."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-key.jks"
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-key.jks"
 
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease
+        run: ./gradlew :app:assembleRelease -PGITHUB_REPO="${{ github.repository }}"
 
-      - name: Prepare release asset
+      - name: Prepare release asset & checksum
+        id: asset
         run: |
+          TAG="${{ steps.meta.outputs.tag }}"
           mkdir -p release-assets
-          cp app/build/outputs/apk/release/*.apk "release-assets/MindAnchor-${{ github.ref_name }}.apk"
+          APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          APK_NAME="MindAnchor-${TAG}.apk"
+          cp "$APK_SRC" "release-assets/${APK_NAME}"
+          APK_SIZE=$(du -h "release-assets/${APK_NAME}" | cut -f1)
+          APK_SHA256=$(sha256sum "release-assets/${APK_NAME}" | awk '{print $1}')
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release notes
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat <<EOF > release-notes.md
+          ## Mind Anchor ${TAG}
+
+          ### Download
+          - **File:** \`${{ steps.asset.outputs.apk_name }}\` (${{ steps.asset.outputs.apk_size }})
+          - **Requirement:** Android 11 (API 30) or later
+          - **SHA-256:** \`${{ steps.asset.outputs.apk_sha256 }}\`
+
+          > Signed release build with R8 minification, resource shrinking, and ART Baseline Profile enabled.
+          > See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ steps.meta.outputs.tag }}/CHANGELOG.md) for full details.
+          EOF
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Mind Anchor ${{ steps.meta.outputs.tag }}
+          body_path: release-notes.md
           generate_release_notes: true
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: release-assets/*.apk
 
       - name: Clean up temporary keystore
