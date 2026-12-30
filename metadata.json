@@ -1,0 +1,6 @@
+{
+  "name": "Mind Anchor",
+  "description": "Private, offline flashcard app using active recall and SM-2 spaced repetition with local reminder alarms, app lock, screenshot blocking, and JSON backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
