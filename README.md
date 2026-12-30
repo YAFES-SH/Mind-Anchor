@@ -1,176 +1,208 @@
 <div align="center">
-  <img src="docs/assets/logo.png" alt="Mind Anchor logo" width="118" height="118" />
+  <img src="docs/assets/banner.png" alt="Mind Anchor — private, offline-first Android flashcards" width="100%" />
 
-  <h1>Mind Anchor</h1>
-
-  <p><strong>Calm, offline-first flashcards with SM-2 spaced repetition — private, fast, and free.</strong></p>
+  <br /><br />
 
   <p>
-    <img src="https://img.shields.io/badge/Release-v1.0.0-0F766E?style=flat-square" alt="Release v1.0.0" />
-    <img src="https://img.shields.io/badge/Platform-Android%2011%2B-0D9468?style=flat-square&logo=android&logoColor=white" alt="Platform Android 11+" />
-    <img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4" />
-    <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%7C%20Material%203-2563EB?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3" />
-    <img src="https://img.shields.io/badge/Storage-Offline%20%C2%B7%20Room-155E75?style=flat-square" alt="Offline Room" />
-    <img src="https://img.shields.io/badge/License-MIT-059669?style=flat-square" alt="MIT License" />
+    <a href="https://github.com/Yafesh-sh/Mind-Anchor/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-0F766E?style=for-the-badge" alt="Release v1.0.0" /></a>
+    <img src="https://img.shields.io/badge/Android-11%2B%20(API%2030--37)-0D9468?style=for-the-badge&logo=android&logoColor=white" alt="Android 11+" />
+    <img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
+    <img src="https://img.shields.io/badge/License-MIT-1E293B?style=for-the-badge" alt="MIT License" />
   </p>
 
   <p>
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/releases/latest"><strong>Download Latest APK →</strong></a>
-    &nbsp;·&nbsp;
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/issues/new?template=bug_report.yml">Report a Bug</a>
-    &nbsp;·&nbsp;
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/issues/new?template=feature_request.yml">Request a Feature</a>
+    <a href="https://github.com/Yafesh-sh/Mind-Anchor/releases/latest"><strong>Download Latest APK</strong></a>
+    &nbsp;&nbsp;•&nbsp;&nbsp;
+    <a href="CHANGELOG.md">Changelog</a>
+    &nbsp;&nbsp;•&nbsp;&nbsp;
+    <a href="https://github.com/Yafesh-sh/Mind-Anchor/issues/new?template=bug_report.yml">Report Bug</a>
+    &nbsp;&nbsp;•&nbsp;&nbsp;
+    <a href="https://github.com/Yafesh-sh/Mind-Anchor/issues/new?template=feature_request.yml">Request Feature</a>
   </p>
 </div>
 
 ---
 
-## Overview
+**Mind Anchor** is a native Android flashcard app built around one idea: *studying should feel calm, fast, and entirely yours.*
 
-**Mind Anchor** is an open-source native Android flashcard app built for students and lifelong learners who want focused active recall without clutter, subscriptions, or cloud tracking.
-
-Built with **privacy-by-design**, everything stays on your device — **zero accounts, zero servers, zero ads, and zero analytics** — with optional PIN + Biometric lock, per-card reminders, and portable JSON backups.
+Everything runs locally on your phone with **SM-2 spaced repetition**, **per-card reminders**, **PIN & biometric lock**, and **portable JSON backups** — no accounts, no cloud sync, no ads, and no background tracking.
 
 ---
 
-## Key Features
+## Why Mind Anchor?
 
-- **100% Offline Core** — Decks, flashcards, review history, and settings stay strictly on-device in Room (SQLite).
-- **Gradient Decks & Smart Categories** — Flat jewel-gradient deck cards with frosted-glass squircle badges, custom color palettes, and automatic or manual categorization (`General`, `Science`, `Commerce`, `Arts`, and more).
-- **SM-2 Spaced Repetition** — Review full decks or play individual cards directly from a deck. Recall grades (`Forgot`, `Hard`, `Got it`, `Easy`) schedule optimal intervals and ease factors automatically.
-- **Per-Card Local Reminders** — Optional `AlarmManager` alerts with date selection and **Daily** or **Once** scheduling, automatically restored after reboot or timezone changes.
-- **Progress & Streaks** — Track current/best streaks, reviews today, 7 / 14 / 30-day activity charts, mastered cards, and recall accuracy distribution.
-- **Privacy & App Lock** — Optional 4-digit PIN (salted SHA-256 hash, constant-time verification), Fingerprint or Face scan via `BiometricPrompt`, and `android:allowBackup="false"`.
-- **Portable JSON Backups** — Export and merge-import versioned JSON backups via Android's Storage Access Framework without creating duplicates.
-- **Optional In-App Updates** — Manual-only GitHub Releases checker in Settings with version comparison and `DownloadManager` APK installation.
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-| --- | --- |
-| Platform | Android 11+ (`minSdk 30`, `compileSdk 37`, `targetSdk 37`) |
-| Language | Kotlin 2.4 |
-| UI Framework | Jetpack Compose, Material 3, Dynamic Color (Android 12+), bundled `Google Sans Flex` |
-| Architecture | MVVM + Repository Pattern (`StateFlow`, `collectAsStateWithLifecycle`, Coroutines, Flow) |
-| Navigation | Navigation Compose with saved tab state & GPU-friendly transitions |
-| Database | Room (SQLite) with explicit migrations & transactional writes |
-| Preferences | Private `SharedPreferences` |
-| Scheduling | SM-2 spaced repetition + local `AlarmManager` & `BroadcastReceiver` |
-| Security | Salted SHA-256 PIN + Jetpack `BiometricPrompt` |
-| Performance | R8 minification, resource shrinking, ART Baseline Profile (`baseline-prof.txt`), zero-relayout GPU dock |
-| Testing | JUnit 4, Coroutines Test, Robolectric |
+| | Mind Anchor | Typical Flashcard Apps |
+| :--- | :--- | :--- |
+| **Account required** | No — open and study | Usually required |
+| **Offline-first database** | Yes — 100% local Room SQLite | Often cloud-gated |
+| **Ads, trackers, telemetry** | None | Common on free tiers |
+| **Per-card reminders** | Date + Daily or Once, local alarms | Global-only or paid |
+| **Single-card play mode** | Built into every deck | Full session only |
+| **App lock** | Salted SHA-256 PIN + Fingerprint / Face | Rare or paid |
+| **Backup ownership** | Open versioned JSON via file picker | Locked to proprietary cloud |
+| **Distribution** | Signed release APK only | Often bloated or ad-supported |
 
 ---
 
-## Project Structure
+## What's Inside
+
+### Study & Recall
+- **SM-2 scheduling engine** — Grade recall (`Forgot`, `Hard`, `Got it`, `Easy`) to compute optimal next intervals and ease factors automatically.
+- **Play a whole deck or a single card** — Launch a focused session from the deck button, or tap play on any individual question without spoiling its answer in the list.
+- **Smart categories & search** — Organize decks across `General`, `Science`, `Commerce`, `Arts`, and more with auto-detection plus background-threaded search across decks and cards.
+- **Progress tracking** — Current and best streaks, reviews today, switchable 7 / 14 / 30-day activity charts, mastered cards, and accuracy breakdown.
+
+### Design & Motion
+- **Flat diagonal-gradient decks** — Crisp, high-contrast palettes in both light and dark themes with frosted-glass squircle badges and isolated play ripples.
+- **Zero-relayout floating dock** — Tab switching animates strictly in the GPU layer (`graphicsLayer`) without triggering layout or font re-shaping passes.
+- **Custom typography & adaptive UI** — Bundled static `Google Sans Flex` weights (`400–800`), Material 3 Dynamic Color on Android 12+, and a `NavigationRail` on tablets/foldables.
+
+### Privacy & Security
+- **Offline by default** — All decks, cards, logs, and profile photos stay strictly inside private app storage (`android:allowBackup="false"`).
+- **Salted SHA-256 PIN lock** — 4-digit PINs are never stored in plaintext; verified in constant time via `MessageDigest.isEqual`.
+- **Choice of biometrics** — First-time setup lets you pick **Fingerprint** or **Face scan** via Jetpack `BiometricPrompt`.
+- **Zero-permission Photo Picker** — Avatar selection uses Android's Photo Picker / Gallery directly with no broad storage permissions.
+
+### Reminders & Portability
+- **Per-card local alarms** — Optional `AlarmManager` alerts with date picker and **Daily** or **Once** repeat modes, restored automatically after reboot or timezone changes.
+- **Safe JSON backups** — Export your entire library to a JSON file and merge-import later without creating duplicates.
+- **Optional manual updater** — Check GitHub Releases directly from Settings only when you ask; downloads run through Android's `DownloadManager`.
+
+---
+
+## Under the Hood
+
+| Layer | Implementation |
+| :--- | :--- |
+| **Platform** | Android 11+ (`minSdk 30`, `compileSdk 37`, `targetSdk 37`) |
+| **Language** | Kotlin 2.4 |
+| **UI** | Jetpack Compose, Material 3, Dynamic Color (Android 12+) |
+| **State & Concurrency** | ViewModel, `StateFlow`, `collectAsStateWithLifecycle`, Coroutines |
+| **Database** | Room (SQLite) with explicit migrations & atomic `withTransaction` writes |
+| **Performance** | R8 minification, resource shrinking, ART Baseline Profile (`baseline-prof.txt`), profileable release builds |
+| **CI / Delivery** | GitHub Actions unit-test CI + tag/manual signed release APK publisher |
+| **Testing** | JUnit 4, Coroutines Test, Robolectric |
 
 ```text
 app/src/main/
-├── baseline-prof.txt                  # ART Baseline Profile for fast cold start & scroll
+├── baseline-prof.txt            # ART Baseline Profile (startup, Compose, scroll, Room)
 ├── java/com/example/
-│   ├── MainActivity.kt                # Single-activity host, edge-to-edge, lock gate
-│   ├── RecallApplication.kt           # App container (Room, Prefs, PinStore, Repository)
-│   ├── data/                          # Entities, DAOs, migrations, SM-2, Transfer, Prefs, Photo helper
-│   ├── notifications/                 # AlarmManager scheduler & reboot receiver
-│   ├── security/                      # Salted SHA-256 PIN store & BiometricPrompt lock UI
-│   ├── ui/
-│   │   ├── AppNav.kt                  # Navigation Compose graph & adaptive NavigationRail
-│   │   ├── AppViewModels.kt           # Decks, Detail, CardEdit, Study & Stats ViewModels
-│   │   ├── components/                # FloatingPillNavBar, avatars, badges, reminder dialogs
-│   │   ├── theme/                     # Material 3 color schemes, Google Sans Flex, card palettes
-│   │   └── *Screen.kt                 # Home, Revise, Stats, Settings, Deck, Study, CardEdit, Welcome
-│   └── update/                        # Manual GitHub Releases update checker
-└── res/                               # Adaptive icons, bundled fonts, strings, XML rules
-.github/
-├── ISSUE_TEMPLATE/                    # Bug report & feature request forms
-└── workflows/                         # CI unit tests & signed release APK publisher
-docs/assets/logo.png                   # App icon used in repository docs
+│   ├── MainActivity.kt          # Single-activity host, edge-to-edge, lock gate
+│   ├── RecallApplication.kt     # Lightweight app container
+│   ├── data/                    # Room DB, DAOs, migrations, SM-2, JSON Transfer, Prefs
+│   ├── notifications/           # AlarmManager scheduler & boot receiver
+│   ├── security/                # Salted SHA-256 PIN store & BiometricPrompt UI
+│   ├── ui/                      # Home, Revise, Stats, Settings, Deck, Study, CardEdit, Welcome
+│   │   ├── components/          # Floating dock, avatars, badges, reminder dialogs
+│   │   └── theme/               # Material 3 schemes, Google Sans Flex, cached palettes
+│   └── update/                  # Manual GitHub Releases checker
+└── res/                         # Adaptive icons, bundled fonts, strings, XML rules
 ```
 
 ---
 
-## Security & Privacy Model
+## Requirements & Permissions
 
-- **Offline-first storage:** All user records live locally inside `mind_anchor.db` with `android:allowBackup="false"`.
-- **Zero-plaintext PIN lock:** App Lock stores only a random 16-byte salt and SHA-256 hash, checked with `MessageDigest.isEqual`.
-- **Zero-permission Photo Picker:** Profile avatars use Android's Photo Picker / Gallery picker — no broad storage permissions requested.
-- **No committed secrets or debug APKs:** `.gitignore` blocks all `*.apk`, `*.aab`, `*.jks`, `*.keystore`, and `.build-outputs/` artifacts.
-
-See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for full details.
-
----
-
-## Prerequisites & Setup
-
-### Prerequisites
-- Android Studio (latest stable) with JDK 17+
-- Android SDK 37 (`minSdk 30` — Android 11+)
-
-### Setup
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/Yafesh-sh/Mind-Anchor.git
-   cd Mind-Anchor
-   ```
-2. **Run unit tests**
-   ```bash
-   ./gradlew :app:testDebugUnitTest
-   ```
-3. **Build a signed release APK**
-   ```bash
-   export KEYSTORE_PATH=/path/to/your-upload-key.jks
-   export STORE_PASSWORD=your_store_password
-   export KEY_PASSWORD=your_key_password
-
-   ./gradlew :app:assembleRelease
-   ```
-   Output: `app/build/outputs/apk/release/`
+| Item | Detail |
+| :--- | :--- |
+| **Minimum OS** | Android 11 (API 30) |
+| **Target OS** | Android 17 (API 37) |
+| **Network** | Not required for core study features |
+| `POST_NOTIFICATIONS` | Optional (Android 13+) — only for reminders you turn on |
+| `RECEIVE_BOOT_COMPLETED` | Restores local reminder alarms after reboot |
+| `INTERNET` | Only when you manually tap **Check for updates** or **Release notes** |
+| `REQUEST_INSTALL_PACKAGES` | Only when you tap **Download & install** on a new release |
 
 ---
 
-## Publishing a Release (GitHub Actions — Free)
+## Install
 
-No `-debug.apk` files are ever uploaded. Releases ship **signed release APKs only**:
+> **Official builds only:** Download Mind Anchor exclusively from the [**GitHub Releases**](https://github.com/Yafesh-sh/Mind-Anchor/releases/latest) page. Every release ships a **signed release APK** (never a `-debug.apk`) along with its **SHA-256 checksum**.
 
-1. Push your changes to GitHub.
-2. Add these **Repository Secrets** under **Settings → Secrets and variables → Actions** (alias must be `upload`):
-   - `RELEASE_KEYSTORE_BASE64` — base64-encoded contents of your `.jks` upload keystore
-   - `KEYSTORE_PASSWORD` — keystore password
-   - `KEY_PASSWORD` — key alias password
-3. Go to the **Actions** tab → **Build & Publish APK Release** → **Run workflow** (enter tag e.g. `v1.0.0`) — **or** push a git tag starting with `v*`:
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
-4. The workflow automatically runs unit tests, builds the signed release APK (with `GITHUB_REPO` wired for in-app updates), computes its SHA-256 checksum, and publishes it to **Releases**.
+1. Open [**Releases**](https://github.com/Yafesh-sh/Mind-Anchor/releases/latest) on your Android 11+ phone.
+2. Download `MindAnchor-v*.apk`.
+3. Tap the downloaded file and allow installation when prompted.
+4. *(Optional)* Verify the file hash against the SHA-256 printed in the release notes.
+
+---
+
+## Build from Source
+
+```bash
+# 1. Clone
+git clone https://github.com/Yafesh-sh/Mind-Anchor.git
+cd Mind-Anchor
+
+# 2. Run local unit tests
+./gradlew :app:testDebugUnitTest
+
+# 3. Build a signed release APK
+export KEYSTORE_PATH=/path/to/your-upload-key.jks
+export STORE_PASSWORD=your_store_password
+export KEY_PASSWORD=your_key_password
+./gradlew :app:assembleRelease
+```
+
+Signed APKs are written to `app/build/outputs/apk/release/`.
+
+### Automated Releases (GitHub Actions)
+
+Add these three repository secrets under **Settings → Secrets and variables → Actions** (key alias must be `upload`):
+
+- `RELEASE_KEYSTORE_BASE64` — base64-encoded `.jks` upload keystore
+- `KEYSTORE_PASSWORD` — keystore password
+- `KEY_PASSWORD` — key alias password
+
+Then publish a release either from **Actions → Build & Publish APK Release → Run workflow**, or by pushing a tag:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+---
+
+## FAQ
+
+<details>
+<summary><strong>Why Android 11+ only?</strong></summary>
+Focusing on Android 11 (API 30) and newer removes legacy compatibility workarounds and keeps the APK smaller, cleaner, and faster to maintain across modern Android APIs and ART profiles.
+</details>
+
+<details>
+<summary><strong>Why are there no debug APKs in Releases or the repo?</strong></summary>
+Debug builds disable R8/compiler optimizations and add Compose runtime overhead that makes animations lag. Shipping only signed release APKs guarantees real-world performance and security.
+</details>
+
+<details>
+<summary><strong>Do reminders still fire after restarting my phone?</strong></summary>
+Yes. A local <code>BroadcastReceiver</code> listens for <code>BOOT_COMPLETED</code>, package updates, and timezone changes to reschedule every enabled card reminder automatically.
+</details>
+
+<details>
+<summary><strong>What happens to my cards if I switch phones?</strong></summary>
+Open <strong>Settings → Export backup file</strong> to save a portable JSON copy of all decks, cards, colors, schedules, and reminders, then import it on your new device via <strong>Import backup file</strong>.
+</details>
 
 ---
 
 ## Roadmap
 
-- [ ] Custom study reminders per deck
-- [ ] Optional CSV deck import/export
+- [ ] Per-deck reminder presets
+- [ ] CSV import and export alongside JSON backups
 - [ ] Home screen due-cards widget
-- [ ] Further accessibility & tablet split-pane polish
-
-## Contributing
-
-Contributions, bug reports, and UI improvements are warmly welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-
-## Changelog
-
-See [CHANGELOG.md](CHANGELOG.md) for release history.
-
-## Security
-
-If you discover a security vulnerability, please review [SECURITY.md](SECURITY.md) instead of opening a public issue.
-
-## License
-
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+- [ ] Expanded tablet split-pane layout
 
 ---
 
-<p align="center">Built for focused, private learning.</p>
+<div align="center">
+  <a href="CONTRIBUTING.md">Contributing</a>
+  &nbsp;·&nbsp;
+  <a href="PRIVACY.md">Privacy</a>
+  &nbsp;·&nbsp;
+  <a href="SECURITY.md">Security</a>
+  &nbsp;·&nbsp;
+  <a href="LICENSE">MIT License</a>
+  <br /><br />
+  <sub>Mind Anchor — Built for focused, private learning.</sub>
+</div>
