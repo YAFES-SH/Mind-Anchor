@@ -54,7 +54,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest
 
       - name: Decode upload keystore
         env:
@@ -73,34 +75,119 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease -PGITHUB_REPO="${{ github.repository }}"
 
-      - name: Prepare release asset & checksum
+      - name: Prepare release assets & checksums
         id: asset
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${TAG#v}"
           mkdir -p release-assets
           APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-          APK_NAME="MindAnchor-${TAG}.apk"
+          APK_NAME="MindAnchor-${VERSION}.apk"
+          SHA_FILE="${APK_NAME}.sha256"
+          SUMS_FILE="SHA256SUMS-${VERSION}.txt"
           cp "$APK_SRC" "release-assets/${APK_NAME}"
+          (
+            cd release-assets
+            sha256sum "$APK_NAME" > "$SHA_FILE"
+            cp "$SHA_FILE" "$SUMS_FILE"
+          )
           APK_SIZE=$(du -h "release-assets/${APK_NAME}" | cut -f1)
-          APK_SHA256=$(sha256sum "release-assets/${APK_NAME}" | awk '{print $1}')
+          APK_SHA256=$(awk '{print $1}' "release-assets/${SHA_FILE}")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_file=${SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "sums_file=${SUMS_FILE}" >> "$GITHUB_OUTPUT"
           echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Build release notes
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          cat <<EOF > release-notes.md
-          ## Mind Anchor ${TAG}
+          VERSION="${{ steps.asset.outputs.version }}"
+          APK_NAME="${{ steps.asset.outputs.apk_name }}"
+          APK_SIZE="${{ steps.asset.outputs.apk_size }}"
+          APK_SHA256="${{ steps.asset.outputs.apk_sha256 }}"
+          SUMS_FILE="${{ steps.asset.outputs.sums_file }}"
+          REPO="${{ github.repository }}"
 
-          ### Download
-          - **File:** \`${{ steps.asset.outputs.apk_name }}\` (${{ steps.asset.outputs.apk_size }})
-          - **Requirement:** Android 11 (API 30) or later
-          - **SHA-256:** \`${{ steps.asset.outputs.apk_sha256 }}\`
+          # 1. Extract matching curated section from CHANGELOG.md (e.g. ## [1.0.0])
+          CHANGELOG_SECTION=""
+          if [ -f CHANGELOG.md ]; then
+            CHANGELOG_SECTION="$(awk -v ver="$VERSION" '
+              index($0, "## [" ver "]") == 1 { found=1; next }
+              found && index($0, "## [") == 1 { exit }
+              found { print }
+            ' CHANGELOG.md | sed '/./,$!d')"
+          fi
 
-          > Signed release build with R8 minification, resource shrinking, and ART Baseline Profile enabled.
-          > See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ steps.meta.outputs.tag }}/CHANGELOG.md) for full details.
-          EOF
+          # 2. Collect categorized commits since previous tag
+          PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || git tag --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            RANGE="${PREV_TAG}..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+
+          COMMITS="$(git log $RANGE --no-merges --pretty=format:'%s' | grep -viE '^(chore\(release\)|release:|bump version)' || true)"
+          FEATS="$(printf '%s\n' "$COMMITS" | grep -iE '^feat(\([^)]+\))?:' | sed -E 's/^feat(\([^)]+\))?:[[:space:]]*/- /' || true)"
+          FIXES="$(printf '%s\n' "$COMMITS" | grep -iE '^fix(\([^)]+\))?:' | sed -E 's/^fix(\([^)]+\))?:[[:space:]]*/- /' || true)"
+          PERFS="$(printf '%s\n' "$COMMITS" | grep -iE '^perf(\([^)]+\))?:' | sed -E 's/^perf(\([^)]+\))?:[[:space:]]*/- /' || true)"
+          OTHERS="$(printf '%s\n' "$COMMITS" | grep -viE '^(feat|fix|perf)(\([^)]+\))?:' | sed -E 's/^[a-z]+(\([^)]+\))?:[[:space:]]*/- /' | sed '/^- *$/d' || true)"
+
+          {
+            echo "## Mind Anchor ${TAG}"
+            echo ""
+            if [ -n "$CHANGELOG_SECTION" ]; then
+              echo "### What's New"
+              echo ""
+              echo "$CHANGELOG_SECTION"
+              echo ""
+            else
+              echo "### What's New"
+              echo ""
+              if [ -n "$FEATS" ]; then
+                echo "#### New Features"
+                echo "$FEATS"
+                echo ""
+              fi
+              if [ -n "$FIXES" ]; then
+                echo "#### Bug Fixes"
+                echo "$FIXES"
+                echo ""
+              fi
+              if [ -n "$PERFS" ]; then
+                echo "#### Performance"
+                echo "$PERFS"
+                echo ""
+              fi
+              if [ -n "$OTHERS" ]; then
+                echo "#### Other Updates"
+                echo "$OTHERS"
+                echo ""
+              fi
+              if [ -z "$FEATS" ] && [ -z "$FIXES" ] && [ -z "$PERFS" ] && [ -z "$OTHERS" ]; then
+                echo "- Maintenance updates and stability improvements."
+                echo ""
+              fi
+            fi
+
+            echo "### Download"
+            echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE})"
+            echo "- **Requirement:** Android 11 (API 30) or later"
+            echo "- **SHA-256:** \`${APK_SHA256}\`"
+            echo ""
+            echo "### Verify Integrity"
+            echo '```bash'
+            echo "sha256sum -c ${SUMS_FILE}"
+            echo '```'
+            echo ""
+            echo "> Signed release build with R8 minification, resource shrinking, and ART Baseline Profile enabled."
+            if [ -n "$PREV_TAG" ]; then
+              echo "> **Full Changelog:** https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
+            else
+              echo "> **Changelog:** https://github.com/${REPO}/blob/${TAG}/CHANGELOG.md"
+            fi
+          } > release-notes.md
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -108,9 +195,9 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Mind Anchor ${{ steps.meta.outputs.tag }}
           body_path: release-notes.md
-          generate_release_notes: true
+          generate_release_notes: false
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          files: release-assets/*.apk
+          files: release-assets/*
 
       - name: Clean up temporary keystore
         if: always()

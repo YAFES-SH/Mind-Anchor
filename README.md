@@ -120,7 +120,7 @@ app/src/main/
 > **Official builds only:** Download Mind Anchor exclusively from the [**GitHub Releases**](https://github.com/Yafesh-sh/Mind-Anchor/releases/latest) page. Every release ships a **signed release APK** (never a `-debug.apk`) along with its **SHA-256 checksum**.
 
 1. Open [**Releases**](https://github.com/Yafesh-sh/Mind-Anchor/releases/latest) on your Android 11+ phone.
-2. Download `MindAnchor-v*.apk`.
+2. Download `MindAnchor-*.apk` (plus optional `SHA256SUMS-*.txt` to verify).
 3. Tap the downloaded file and allow installation when prompted.
 4. *(Optional)* Verify the file hash against the SHA-256 printed in the release notes.
 
