@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -45,13 +45,13 @@ jobs:
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Run unit tests
         run: |
@@ -61,12 +61,22 @@ jobs:
       - name: Decode upload keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret. Add RELEASE_KEYSTORE_BASE64, KEYSTORE_PASSWORD, and KEY_PASSWORD under Settings -> Secrets and variables -> Actions."
+          MISSING=""
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING="${MISSING} RELEASE_KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && MISSING="${MISSING} KEYSTORE_PASSWORD"
+          [ -z "$KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required signing secret(s):${MISSING}. Add them under Settings -> Secrets and variables -> Actions."
             exit 1
           fi
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ runner.temp }}/upload-key.jks"
+          if [ ! -s "${{ runner.temp }}/upload-key.jks" ]; then
+            echo "::error::Decoded upload-key.jks is empty. Re-encode your .jks keystore as base64 without extra text."
+            exit 1
+          fi
 
       - name: Build signed release APK
         env:
@@ -190,7 +200,7 @@ jobs:
           } > release-notes.md
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: Mind Anchor ${{ steps.meta.outputs.tag }}
