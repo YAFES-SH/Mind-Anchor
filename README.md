@@ -23,9 +23,22 @@
 
 ---
 
-**Mind Anchor** is a native Android flashcard app built around one idea: *studying should feel calm, fast, and entirely yours.*
+## Overview
 
-Everything runs locally on your phone with **SM-2 spaced repetition**, **per-card reminders**, **PIN & biometric lock**, and **portable JSON backups** — no accounts, no cloud sync, no ads, and no background tracking.
+**Mind Anchor** is a native, offline-first Android flashcard app built with **Kotlin, Jetpack Compose, Material 3, and Room** for **Android 11+ (API 30–37)**. It combines active recall and the **SM-2 spaced repetition algorithm** with per-card reminders, streaks, PIN & biometric lock, and portable JSON backups — shipped strictly as signed release APKs.
+
+---
+
+## What is Mind Anchor?
+
+**Mind Anchor** is a calm, private study companion designed around one idea: *remembering what you learn should feel simple, fast, and entirely yours.*
+
+Instead of burying flashcards behind accounts, ads, subscriptions, or noisy cloud feeds, Mind Anchor keeps every deck, card, schedule, and review log **100% on your device**:
+
+- **Create subject decks** across `General`, `Science`, `Commerce`, `Arts`, and more with flat diagonal-gradient cards and auto-categorization.
+- **Anchor tough concepts** by practicing full decks or tapping play on a single question without spoiling its answer.
+- **Never forget an older chapter** — SM-2 schedules reviews right before you forget, backed by optional local **Daily** or **Once** card reminders.
+- **Own your data forever** with optional PIN + Fingerprint/Face lock and duplicate-safe JSON backup/restore.
 
 ---
 
