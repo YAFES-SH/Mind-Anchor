@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.update.ReleaseNoteBlock
 import com.example.update.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,5 +22,31 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isRepoConfigured("your-username/mind-anchor"))
         assertFalse(UpdateChecker.isRepoConfigured(""))
         assertTrue(UpdateChecker.isRepoConfigured("alice/mind-anchor"))
+    }
+
+    @Test
+    fun formatsDownloadSizesCleanly() {
+        assertEquals("0 KB", UpdateChecker.formatBytes(0L))
+        assertEquals("512 KB", UpdateChecker.formatBytes(512L * 1024L))
+        assertEquals("12.5 MB", UpdateChecker.formatBytes((12.5 * 1024.0 * 1024.0).toLong()))
+    }
+
+    @Test
+    fun parsesReleaseNotesMarkdownAndBundledNotes() {
+        val sample = """
+            ### Added
+            - **Progress bar** for APK downloads
+            Notes summary line
+        """.trimIndent()
+        val blocks = UpdateChecker.parseReleaseNotes(sample)
+        assertEquals(3, blocks.size)
+        assertTrue(blocks[0] is ReleaseNoteBlock.Heading)
+        assertTrue(blocks[1] is ReleaseNoteBlock.Bullet)
+        assertTrue(blocks[2] is ReleaseNoteBlock.Paragraph)
+
+        val bundled = UpdateChecker.bundledChangelog()
+        assertTrue(bundled.isFallback)
+        assertEquals("Release v1.0.0", bundled.title)
+        assertTrue(UpdateChecker.parseReleaseNotes(bundled.body).isNotEmpty())
     }
 }

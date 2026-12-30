@@ -1,3 +1,5 @@
+@file:Suppress("ExifInterface")
+
 package com.example.data
 
 import android.content.Context

@@ -17,7 +17,7 @@ android {
     minSdk = 30
     targetSdk = 37
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0"
 
     val githubRepo = (project.findProperty("GITHUB_REPO") as? String)?.trim().orEmpty()
     buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")

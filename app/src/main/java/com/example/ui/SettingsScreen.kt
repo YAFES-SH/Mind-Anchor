@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -41,6 +43,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Face
@@ -51,6 +56,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
@@ -59,6 +66,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -87,17 +95,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.fragment.app.FragmentActivity
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.Prefs
 import com.example.data.ProfileImageHelper
 import com.example.data.RecallRepository
@@ -113,10 +130,14 @@ import com.example.ui.components.rememberSafeImagePicker
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ThemeMode
 import com.example.update.ChangelogResult
-import com.example.update.InstallStartResult
+import com.example.update.InstallLaunchResult
+import com.example.update.ReleaseInfo
+import com.example.update.ReleaseNoteBlock
 import com.example.update.UpdateCheckResult
 import com.example.update.UpdateChecker
+import com.example.update.UpdateDownloadState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -172,6 +193,59 @@ fun SettingsScreen(
     var changelogResult by remember { mutableStateOf<ChangelogResult?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun triggerApkInstall(file: java.io.File, versionTag: String) {
+        onBeforeExternalActivity()
+        when (val launch = UpdateChecker.launchApkInstaller(context, file)) {
+            is InstallLaunchResult.Launched -> {
+                downloadState = UpdateDownloadState.ReadyToInstall(file, versionTag)
+            }
+            is InstallLaunchResult.NeedsPermission -> {
+                downloadState = UpdateDownloadState.NeedsPermission(file, versionTag)
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Allow 'Install unknown apps', then tap Install now.",
+                        duration = SnackbarDuration.Long
+                    )
+                }
+            }
+            is InstallLaunchResult.Failed -> {
+                downloadState = UpdateDownloadState.Error(launch.message)
+                scope.launch {
+                    snackbarHostState.showSnackbar(launch.message, duration = SnackbarDuration.Short)
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: ReleaseInfo) {
+        downloadJob?.cancel()
+        downloadJob = scope.launch {
+            UpdateChecker.downloadUpdate(
+                context = context,
+                release = release,
+                currentVersion = BuildConfig.VERSION_NAME
+            ).collect { state ->
+                downloadState = state
+                when (state) {
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        triggerApkInstall(state.apkFile, state.versionTag)
+                    }
+                    is UpdateDownloadState.NeedsPermission -> {
+                        onBeforeExternalActivity()
+                        UpdateChecker.openInstallPermissionSettings(context)
+                        snackbarHostState.showSnackbar(
+                            "Allow 'Install unknown apps', then tap Install now.",
+                            duration = SnackbarDuration.Long
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
 
     val launchAvatarPicker = rememberSafeImagePicker(
         onBeforeLaunch = onBeforeExternalActivity,
@@ -351,14 +425,12 @@ fun SettingsScreen(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
-            val dismissState = rememberSwipeToDismissBoxState(
-                confirmValueChange = { value ->
-                    if (value != SwipeToDismissBoxValue.Settled) {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        true
-                    } else false
+            val dismissState = rememberSwipeToDismissBoxState()
+            LaunchedEffect(dismissState.currentValue) {
+                if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
                 }
-            )
+            }
             LaunchedEffect(snackbarHostState.currentSnackbarData) {
                 if (snackbarHostState.currentSnackbarData != null) {
                     dismissState.snapTo(SwipeToDismissBoxValue.Settled)
@@ -627,33 +699,66 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SystemUpdate,
-                                    contentDescription = null,
-                                    tint = primary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Mind Anchor v${BuildConfig.VERSION_NAME}",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = primary.copy(alpha = if (isDark) 0.16f else 0.10f),
+                                    border = BorderStroke(1.dp, primary.copy(alpha = 0.25f)),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.mind_anchor_mark),
+                                        contentDescription = "Mind Anchor logo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(14.dp))
                                     )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Mind Anchor",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Surface(
+                                            shape = SettingsPillShape,
+                                            color = primary.copy(alpha = if (isDark) 0.22f else 0.12f)
+                                        ) {
+                                            Text(
+                                                text = "v${BuildConfig.VERSION_NAME}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = primary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        text = "Download and install newer releases in-app",
+                                        text = "Offline active recall & spaced repetition",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
+                            val isDownloadingOrVerifying = downloadState is UpdateDownloadState.Downloading ||
+                                downloadState is UpdateDownloadState.Verifying
                             OutlinedButton(
                                 onClick = {
                                     checkingUpdate = true
                                     updateResult = null
+                                    downloadState = UpdateDownloadState.Idle
                                     scope.launch {
                                         updateResult = UpdateChecker.checkLatestRelease(
                                             repo = BuildConfig.GITHUB_REPO,
@@ -662,7 +767,7 @@ fun SettingsScreen(
                                         checkingUpdate = false
                                     }
                                 },
-                                enabled = !checkingUpdate,
+                                enabled = !checkingUpdate && !isDownloadingOrVerifying,
                                 shape = SettingsPillShape,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -672,65 +777,259 @@ fun SettingsScreen(
                                 if (checkingUpdate) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Checking...")
+                                    Text("Checking for updates...")
                                 } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text("Check for updates")
                                 }
                             }
                             updateResult?.let { res ->
                                 when (res) {
-                                    is UpdateCheckResult.UpToDate -> Text(
-                                        "You're on the latest version.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = primary
-                                    )
+                                    is UpdateCheckResult.UpToDate -> Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = primary.copy(alpha = if (isDark) 0.14f else 0.08f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                "You're up to date on v${res.currentVersion}.",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                color = primary
+                                            )
+                                        }
+                                    }
                                     is UpdateCheckResult.NotConfigured -> Text(
                                         res.message,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    is UpdateCheckResult.Error -> Text(
-                                        res.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    is UpdateCheckResult.UpdateAvailable -> Button(
-                                        onClick = {
-                                            onBeforeExternalActivity()
-                                            when (val result = UpdateChecker.downloadAndInstall(context, res.release)) {
-                                                is InstallStartResult.Downloading -> {
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            "Downloading ${res.release.versionTag}...",
-                                                            duration = SnackbarDuration.Short
-                                                        )
-                                                    }
+                                    is UpdateCheckResult.Error -> Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.4f else 0.65f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            res.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                    is UpdateCheckResult.UpdateAvailable -> {
+                                        val sizeHint = if (res.release.apkSizeBytes > 0L) {
+                                            " (${UpdateChecker.formatBytes(res.release.apkSizeBytes)})"
+                                        } else ""
+                                        when (val dl = downloadState) {
+                                            is UpdateDownloadState.Idle -> Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = { startUpdateDownload(res.release) },
+                                                    shape = SettingsPillShape,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("download_update_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Download,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text("Download & install ${res.release.versionTag}$sizeHint")
                                                 }
-                                                is InstallStartResult.NeedsInstallPermission -> {
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            "Allow 'Install unknown apps', then tap download again.",
-                                                            duration = SnackbarDuration.Long
-                                                        )
-                                                    }
-                                                }
-                                                is InstallStartResult.Failed -> {
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            result.message,
-                                                            duration = SnackbarDuration.Short
-                                                        )
+                                                if (res.release.releaseNotes.isNotBlank()) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            loadingChangelog = false
+                                                            changelogResult = ChangelogResult.Loaded(
+                                                                title = "Release ${res.release.versionTag}",
+                                                                body = res.release.releaseNotes,
+                                                                sourceUrl = "https://github.com/${BuildConfig.GITHUB_REPO.trim()}/releases/tag/${res.release.versionTag}",
+                                                                badgeLabel = "New Update",
+                                                                isFallback = false
+                                                            )
+                                                            showChangelogDialog = true
+                                                        },
+                                                        modifier = Modifier
+                                                            .align(Alignment.CenterHorizontally)
+                                                            .testTag("preview_update_notes_button")
+                                                    ) {
+                                                        Text("View what's new in ${res.release.versionTag}")
                                                     }
                                                 }
                                             }
-                                        },
-                                        shape = SettingsPillShape,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("download_update_button")
-                                    ) {
-                                        Text("Download & install ${res.release.versionTag}")
+                                            is UpdateDownloadState.Downloading -> {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("update_progress_container"),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "Downloading ${res.release.versionTag}...",
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = dl.progress?.let { "${(it * 100).toInt()}%" } ?: "",
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            color = primary
+                                                        )
+                                                    }
+                                                    if (dl.progress != null) {
+                                                        LinearProgressIndicator(
+                                                            progress = { dl.progress },
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 8.dp)
+                                                                .clip(SettingsPillShape)
+                                                                .testTag("update_progress_bar")
+                                                        )
+                                                    } else {
+                                                        LinearProgressIndicator(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 8.dp)
+                                                                .clip(SettingsPillShape)
+                                                                .testTag("update_progress_bar")
+                                                        )
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        val progressText = if (dl.totalBytes > 0L) {
+                                                            "${UpdateChecker.formatBytes(dl.downloadedBytes)} / ${UpdateChecker.formatBytes(dl.totalBytes)}"
+                                                        } else {
+                                                            "${UpdateChecker.formatBytes(dl.downloadedBytes)} downloaded"
+                                                        }
+                                                        Text(
+                                                            text = progressText,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        TextButton(
+                                                            onClick = {
+                                                                downloadJob?.cancel()
+                                                                downloadJob = null
+                                                                downloadState = UpdateDownloadState.Idle
+                                                            },
+                                                            modifier = Modifier.testTag("cancel_update_download_button")
+                                                        ) {
+                                                            Text("Cancel")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            is UpdateDownloadState.Verifying -> {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Verifying update integrity...",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    LinearProgressIndicator(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 8.dp)
+                                                            .clip(SettingsPillShape)
+                                                    )
+                                                }
+                                            }
+                                            is UpdateDownloadState.ReadyToInstall -> {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Download complete. Ready to install ${dl.versionTag}.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = primary
+                                                    )
+                                                    Button(
+                                                        onClick = { triggerApkInstall(dl.apkFile, dl.versionTag) },
+                                                        shape = SettingsPillShape,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("install_update_button")
+                                                    ) {
+                                                        Text("Install ${dl.versionTag}")
+                                                    }
+                                                }
+                                            }
+                                            is UpdateDownloadState.NeedsPermission -> {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Allow 'Install unknown apps' to install ${dl.versionTag} on this device.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Button(
+                                                        onClick = { triggerApkInstall(dl.apkFile, dl.versionTag) },
+                                                        shape = SettingsPillShape,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("install_update_permission_button")
+                                                    ) {
+                                                        Text("Install ${dl.versionTag}")
+                                                    }
+                                                }
+                                            }
+                                            is UpdateDownloadState.Error -> {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = dl.message,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                    Button(
+                                                        onClick = { startUpdateDownload(res.release) },
+                                                        shape = SettingsPillShape,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("retry_update_download_button")
+                                                    ) {
+                                                        Text("Retry download")
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -739,16 +1038,18 @@ fun SettingsScreen(
                         SettingsActionRow(
                             icon = Icons.Rounded.NewReleases,
                             title = "Release notes",
-                            subtitle = "See what's new from GitHub",
+                            subtitle = "What's new in v${BuildConfig.VERSION_NAME} & latest releases",
                             onClick = onReleaseNotesClick,
+                            showChevron = true,
                             testTag = "release_notes_row"
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsActionRow(
                             icon = Icons.Rounded.Info,
                             title = "About Mind Anchor",
-                            subtitle = "Built for students & lifelong learners worldwide",
+                            subtitle = "Version, storage, privacy & license",
                             onClick = onOpenAboutDialog,
+                            showChevron = true,
                             testTag = "about_row"
                         )
                     }
@@ -886,21 +1187,23 @@ fun SettingsScreen(
     }
 
     if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            title = { Text("Mind Anchor v${BuildConfig.VERSION_NAME}") },
-            text = {
-                Text(
-                    "Created for school, college, university, and online course learners everywhere. Keep every book, chapter, formula, and concept anchored with calm spaced revision.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            confirmButton = {
-                Button(onClick = { showAboutDialog = false }, shape = RoundedCornerShape(999.dp)) {
-                    Text("Close")
+        AboutMindAnchorDialog(
+            githubRepo = BuildConfig.GITHUB_REPO,
+            onOpenRepo = { url ->
+                onBeforeExternalActivity()
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                } catch (_: Exception) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Could not open browser for GitHub.", duration = SnackbarDuration.Short)
+                    }
                 }
-            }
+            },
+            onOpenReleaseNotes = {
+                showAboutDialog = false
+                openReleaseNotes()
+            },
+            onDismiss = { showAboutDialog = false }
         )
     }
 }
@@ -984,6 +1287,7 @@ private fun SettingsActionRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    showChevron: Boolean = false,
     testTag: String
 ) {
     Row(
@@ -1012,6 +1316,14 @@ private fun SettingsActionRow(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -1213,6 +1525,288 @@ private fun EditProfileDialog(
 }
 
 @Composable
+private fun AboutMindAnchorDialog(
+    githubRepo: String,
+    onOpenRepo: (String) -> Unit,
+    onOpenReleaseNotes: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val primary = MaterialTheme.colorScheme.primary
+    val repoConfigured = UpdateChecker.isRepoConfigured(githubRepo)
+    val repoUrl = if (repoConfigured) "https://github.com/${githubRepo.trim()}" else ""
+    val heroBrush = remember(primary, isDark) {
+        Brush.verticalGradient(
+            listOf(
+                primary.copy(alpha = if (isDark) 0.26f else 0.14f),
+                Color.Transparent
+            )
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("about_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(heroBrush)
+                        .padding(top = 26.dp, bottom = 18.dp, start = 20.dp, end = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = primary.copy(alpha = if (isDark) 0.20f else 0.12f),
+                            border = BorderStroke(1.5.dp, primary.copy(alpha = 0.35f)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(72.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.mind_anchor_mark),
+                                contentDescription = "Mind Anchor logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(22.dp))
+                            )
+                        }
+                        Text(
+                            text = "Mind Anchor",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = SettingsPillShape,
+                            color = primary.copy(alpha = if (isDark) 0.22f else 0.12f)
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = primary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = "Anchor every concept with calm spaced repetition.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AboutHighlightPill(
+                            icon = Icons.Rounded.Storage,
+                            label = "Offline-first",
+                            modifier = Modifier.weight(1f)
+                        )
+                        AboutHighlightPill(
+                            icon = Icons.Rounded.Shield,
+                            label = "Zero ads",
+                            modifier = Modifier.weight(1f)
+                        )
+                        AboutHighlightPill(
+                            icon = Icons.Rounded.Code,
+                            label = "Open source",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Text(
+                        text = "Built for students, self-learners, and curious minds worldwide. Keep every chapter, formula, and idea stored privately on your device with SM-2 active recall.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Start
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.5f else 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AboutMetaRow(label = "Version", value = "v${BuildConfig.VERSION_NAME}")
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AboutMetaRow(label = "Minimum OS", value = "Android 11 (API 30)+")
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AboutMetaRow(label = "Storage", value = "Local SQLite (on-device)")
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AboutMetaRow(label = "License", value = "MIT License")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (repoConfigured) onOpenRepo(repoUrl) else onOpenReleaseNotes()
+                            },
+                            shape = SettingsPillShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("about_github_button")
+                        ) {
+                            Icon(
+                                imageVector = if (repoConfigured) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.NewReleases,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (repoConfigured) "GitHub" else "What's new")
+                        }
+                        Button(
+                            onClick = onDismiss,
+                            shape = SettingsPillShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("about_close_button")
+                        ) {
+                            Text("Done")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutHighlightPill(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutMetaRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+private fun formatInlineMarkdown(text: String, codeBgColor: Color, boldColor: Color): AnnotatedString {
+    return buildAnnotatedString {
+        var i = 0
+        while (i < text.length) {
+            when {
+                text.startsWith("**", i) -> {
+                    val end = text.indexOf("**", i + 2)
+                    if (end != -1) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                            append(text.substring(i + 2, end))
+                        }
+                        i = end + 2
+                    } else {
+                        append(text[i])
+                        i++
+                    }
+                }
+                text[i] == '`' -> {
+                    val end = text.indexOf('`', i + 1)
+                    if (end != -1) {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                background = codeBgColor,
+                                fontWeight = FontWeight.Medium
+                            )
+                        ) {
+                            append(" ${text.substring(i + 1, end)} ")
+                        }
+                        i = end + 1
+                    } else {
+                        append(text[i])
+                        i++
+                    }
+                }
+                else -> {
+                    append(text[i])
+                    i++
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReleaseNotesDialog(
     loading: Boolean,
     result: ChangelogResult?,
@@ -1220,6 +1814,11 @@ private fun ReleaseNotesDialog(
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val primary = MaterialTheme.colorScheme.primary
+    val codeBg = MaterialTheme.colorScheme.surfaceVariant
+    val boldInk = MaterialTheme.colorScheme.onSurface
+
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(26.dp),
@@ -1227,28 +1826,49 @@ private fun ReleaseNotesDialog(
             Icon(
                 imageVector = Icons.Rounded.NewReleases,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = primary
             )
         },
         title = {
-            val heading = when (result) {
-                is ChangelogResult.Loaded -> result.title
-                else -> "Release notes"
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val heading = when (result) {
+                    is ChangelogResult.Loaded -> result.title
+                    else -> "Release notes"
+                }
+                Text(heading, textAlign = TextAlign.Center)
+                if (result is ChangelogResult.Loaded) {
+                    Surface(
+                        shape = SettingsPillShape,
+                        color = primary.copy(alpha = if (isDark) 0.22f else 0.12f)
+                    ) {
+                        Text(
+                            text = result.badgeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
-            Text(heading)
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when {
                     loading -> Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text(
@@ -1258,13 +1878,62 @@ private fun ReleaseNotesDialog(
                         )
                     }
                     result is ChangelogResult.Loaded -> {
-                        Text(
-                            text = result.body,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        val blocks = remember(result.body) { UpdateChecker.parseReleaseNotes(result.body) }
+                        if (blocks.isEmpty()) {
+                            Text(
+                                text = result.body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            blocks.forEach { block ->
+                                when (block) {
+                                    is ReleaseNoteBlock.Heading -> Text(
+                                        text = block.text,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = primary,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                    is ReleaseNoteBlock.Bullet -> Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 7.dp)
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(primary)
+                                        )
+                                        Text(
+                                            text = remember(block.text, codeBg, boldInk) {
+                                                formatInlineMarkdown(block.text, codeBg, boldInk)
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    is ReleaseNoteBlock.Paragraph -> Text(
+                                        text = remember(block.text, codeBg, boldInk) {
+                                            formatInlineMarkdown(block.text, codeBg, boldInk)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                         if (result.sourceUrl.startsWith("https://")) {
-                            TextButton(onClick = { onOpenLink(result.sourceUrl) }) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = { onOpenLink(result.sourceUrl) },
+                                shape = SettingsPillShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                     contentDescription = null,
@@ -1289,7 +1958,7 @@ private fun ReleaseNotesDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss, shape = RoundedCornerShape(999.dp)) {
+            Button(onClick = onDismiss, shape = SettingsPillShape) {
                 Text("Close")
             }
         },

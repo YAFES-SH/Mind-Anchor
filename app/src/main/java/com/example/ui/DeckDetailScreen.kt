@@ -129,14 +129,12 @@ fun DeckDetailScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = {
-            val dismissState = rememberSwipeToDismissBoxState(
-                confirmValueChange = { value ->
-                    if (value != SwipeToDismissBoxValue.Settled) {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        true
-                    } else false
+            val dismissState = rememberSwipeToDismissBoxState()
+            LaunchedEffect(dismissState.currentValue) {
+                if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
                 }
-            )
+            }
             LaunchedEffect(snackbarHostState.currentSnackbarData) {
                 if (snackbarHostState.currentSnackbarData != null) {
                     dismissState.snapTo(SwipeToDismissBoxValue.Settled)
@@ -281,9 +279,10 @@ fun DeckDetailScreen(
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = titleInk
                                     )
-                                    if (!currentDeck?.description.isNullOrBlank()) {
+                                    val deckDescription = currentDeck?.description.orEmpty()
+                                    if (deckDescription.isNotBlank()) {
                                         Text(
-                                            text = currentDeck?.description.orEmpty(),
+                                            text = deckDescription,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = subtitleInk,
                                             maxLines = 2,

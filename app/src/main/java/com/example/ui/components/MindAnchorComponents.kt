@@ -62,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -524,7 +525,7 @@ private fun DockTabSlot(
     val density = LocalDensity.current
     val gapDp = 4.dp
     val gapPx = with(density) { gapDp.toPx() }
-    var textWidthPx by remember { mutableStateOf(0) }
+    var textWidthPx by remember { mutableIntStateOf(0) }
 
     val progressState = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,

@@ -30,8 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -367,7 +367,7 @@ fun DecksScreen(
                                             color = primary
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.ArrowForward,
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                             contentDescription = null,
                                             tint = primary,
                                             modifier = Modifier.size(16.dp)

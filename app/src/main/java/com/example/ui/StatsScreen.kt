@@ -19,10 +19,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Style
@@ -234,7 +234,7 @@ fun StatsScreen(viewModel: StatsViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CompactStatCard(
-                        icon = Icons.Rounded.LibraryBooks,
+                        icon = Icons.AutoMirrored.Rounded.LibraryBooks,
                         label = "Decks",
                         value = stats.totalDecks.toString(),
                         modifier = Modifier.weight(1f)

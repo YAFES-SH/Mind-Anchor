@@ -1,25 +1,34 @@
 package com.example.update
 
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.os.Environment
 import android.provider.Settings
-import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
 
 data class ReleaseInfo(
     val versionTag: String,
     val releaseNotes: String,
     val apkDownloadUrl: String,
-    val apkFileName: String
+    val apkFileName: String,
+    val apkSizeBytes: Long = 0L,
+    val expectedSha256: String = "",
+    val sha256AssetUrl: String = ""
 )
 
 sealed class UpdateCheckResult {
@@ -30,18 +39,96 @@ sealed class UpdateCheckResult {
 }
 
 sealed class ChangelogResult {
-    data class Loaded(val title: String, val body: String, val sourceUrl: String = "") : ChangelogResult()
+    data class Loaded(
+        val title: String,
+        val body: String,
+        val sourceUrl: String = "",
+        val badgeLabel: String = "GitHub Release",
+        val isFallback: Boolean = false
+    ) : ChangelogResult()
     data class NotConfigured(val message: String) : ChangelogResult()
     data class Error(val message: String) : ChangelogResult()
 }
 
-sealed class InstallStartResult {
-    data class Downloading(val downloadId: Long) : InstallStartResult()
-    data object NeedsInstallPermission : InstallStartResult()
-    data class Failed(val message: String) : InstallStartResult()
+sealed class ReleaseNoteBlock {
+    data class Heading(val text: String) : ReleaseNoteBlock()
+    data class Bullet(val text: String) : ReleaseNoteBlock()
+    data class Paragraph(val text: String) : ReleaseNoteBlock()
+}
+
+sealed class UpdateDownloadState {
+    data object Idle : UpdateDownloadState()
+    data class Downloading(
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val progress: Float?
+    ) : UpdateDownloadState()
+    data object Verifying : UpdateDownloadState()
+    data class ReadyToInstall(val apkFile: File, val versionTag: String) : UpdateDownloadState()
+    data class NeedsPermission(val apkFile: File, val versionTag: String) : UpdateDownloadState()
+    data class Error(val message: String) : UpdateDownloadState()
+}
+
+sealed class InstallLaunchResult {
+    data object Launched : InstallLaunchResult()
+    data object NeedsPermission : InstallLaunchResult()
+    data class Failed(val message: String) : InstallLaunchResult()
 }
 
 object UpdateChecker {
+    private const val MAX_REDIRECTS = 6
+    private const val UPDATES_DIR = "updates"
+    private const val APK_MIME = "application/vnd.android.package-archive"
+
+    const val BUNDLED_VERSION_TAG = "v1.0.0"
+
+    val BUNDLED_RELEASE_NOTES = """
+        ### Added
+        - **Offline-first flashcard decks** stored locally with Room (SQLite) — no accounts, servers, ads, or analytics.
+        - **SM-2 spaced repetition** engine with recall grades (`Forgot`, `Hard`, `Got it`, `Easy`), full-deck review, and single-card play mode.
+        - **Flat diagonal-gradient deck cards** with frosted-glass squircle badges, category chips, and custom color palettes.
+        - **Per-card local reminders** powered by `AlarmManager` with date picker, Daily / Once scheduling, and automatic restore after reboot.
+        - **Progress & analytics** screen with streaks, 7 / 14 / 30-day activity charts, mastered card count, and recall accuracy.
+        - **Privacy & app lock** with a salted SHA-256 4-digit PIN and Fingerprint / Face scan via `BiometricPrompt`.
+        - **Portable JSON backups** via Android's Storage Access Framework with duplicate-safe merge import.
+        - **Zero-permission Photo Picker** for local profile avatars.
+        - **In-app GitHub updater** with live download progress bar, cancel/retry, SHA-256 verification, and on-device APK install.
+
+        ### Changed
+        - Minimum supported OS set to **Android 11 (API 30)** through **Android 17 (API 37)**.
+    """.trimIndent()
+
+    fun bundledChangelog(sourceUrl: String = ""): ChangelogResult.Loaded = ChangelogResult.Loaded(
+        title = "Release $BUNDLED_VERSION_TAG",
+        body = BUNDLED_RELEASE_NOTES,
+        sourceUrl = sourceUrl,
+        badgeLabel = "Built-in · $BUNDLED_VERSION_TAG",
+        isFallback = true
+    )
+
+    fun parseReleaseNotes(markdown: String): List<ReleaseNoteBlock> {
+        val blocks = mutableListOf<ReleaseNoteBlock>()
+        for (rawLine in markdown.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("---")) continue
+            when {
+                line.startsWith("#") -> {
+                    val heading = line.trimStart('#').trim()
+                    if (heading.isNotEmpty()) blocks += ReleaseNoteBlock.Heading(heading)
+                }
+                line.startsWith("- ") || line.startsWith("* ") -> {
+                    val item = line.drop(2).trim()
+                    if (item.isNotEmpty()) blocks += ReleaseNoteBlock.Bullet(item)
+                }
+                else -> {
+                    val cleaned = line.removePrefix("> ").trim()
+                    if (cleaned.isNotEmpty()) blocks += ReleaseNoteBlock.Paragraph(cleaned)
+                }
+            }
+        }
+        return blocks
+    }
+
     fun isRepoConfigured(repo: String): Boolean {
         val trimmed = repo.trim()
         return trimmed.contains('/') &&
@@ -70,11 +157,59 @@ object UpdateChecker {
         return 0
     }
 
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 KB"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+        val mb = kb / 1024.0
+        return String.format(Locale.US, "%.1f MB", mb)
+    }
+
     private fun parseNumericParts(version: String): List<Int> {
         val cleaned = version.trim().removePrefix("v").removePrefix("V")
         val core = cleaned.substringBefore('-').substringBefore('+')
         return core.split('.')
             .map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+    }
+
+    private fun sanitizeFileName(name: String, fallbackTag: String): String {
+        val clean = name.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return if (clean.endsWith(".apk", ignoreCase = true) && clean.length > 4) {
+            clean
+        } else {
+            val safeTag = fallbackTag.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            "MindAnchor-$safeTag.apk"
+        }
+    }
+
+    private fun openWithRedirects(
+        startUrl: String,
+        currentVersion: String,
+        accept: String? = null
+    ): HttpURLConnection {
+        var currentUrl = startUrl
+        repeat(MAX_REDIRECTS) {
+            val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "MindAnchor-Android/$currentVersion")
+                if (accept != null) setRequestProperty("Accept", accept)
+            }
+            val code = connection.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IllegalStateException("Redirect missing Location header.")
+                }
+                currentUrl = URL(URL(currentUrl), location).toString()
+            } else {
+                return connection
+            }
+        }
+        throw IllegalStateException("Too many redirects while contacting server.")
     }
 
     suspend fun checkLatestRelease(
@@ -83,23 +218,24 @@ object UpdateChecker {
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         if (!isRepoConfigured(repo)) {
             return@withContext UpdateCheckResult.NotConfigured(
-                "GitHub update link will be added soon. Set GITHUB_REPO in gradle.properties when ready."
+                "GitHub update link is not configured yet. Set GITHUB_REPO in gradle.properties."
             )
         }
         var connection: HttpURLConnection? = null
         try {
-            val url = URL("https://api.github.com/repos/${repo.trim()}/releases/latest")
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "MindAnchor-Android/$currentVersion")
-            }
+            connection = openWithRedirects(
+                startUrl = "https://api.github.com/repos/${repo.trim()}/releases/latest",
+                currentVersion = currentVersion,
+                accept = "application/vnd.github+json"
+            )
 
             val code = connection.responseCode
             if (code !in 200..299) {
-                val hint = if (code == 404) "No published GitHub release found yet." else "Server returned HTTP $code."
+                val hint = when (code) {
+                    404 -> "No published GitHub release found yet."
+                    403 -> "GitHub rate limit reached. Please try again shortly."
+                    else -> "Server returned HTTP $code."
+                }
                 return@withContext UpdateCheckResult.Error(hint)
             }
 
@@ -110,32 +246,75 @@ object UpdateChecker {
             val assets = json.optJSONArray("assets")
 
             var apkUrl = ""
-            var apkName = "MindAnchor-$tag.apk"
+            var apkName = ""
+            var apkSize = 0L
+            var apkDigest = ""
+            var shaAssetUrl = ""
+
             if (assets != null) {
+                var fallbackUrl = ""
+                var fallbackName = ""
+                var fallbackSize = 0L
+                var fallbackDigest = ""
+
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        apkName = name
-                        break
+                    val name = asset.optString("name", "").trim()
+                    val url = asset.optString("browser_download_url", "").trim()
+                    if (url.isEmpty()) continue
+
+                    if (name.endsWith(".apk.sha256", ignoreCase = true) ||
+                        name.startsWith("SHA256SUMS", ignoreCase = true)
+                    ) {
+                        if (shaAssetUrl.isEmpty()) shaAssetUrl = url
+                    } else if (name.endsWith(".apk", ignoreCase = true)) {
+                        val size = asset.optLong("size", 0L).coerceAtLeast(0L)
+                        val rawDigest = asset.optString("digest", "").trim()
+                        val digest = rawDigest.removePrefix("sha256:").lowercase(Locale.US)
+                            .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+                            .orEmpty()
+                        if (!name.contains("debug", ignoreCase = true) && apkUrl.isEmpty()) {
+                            apkUrl = url
+                            apkName = name
+                            apkSize = size
+                            apkDigest = digest
+                        } else if (fallbackUrl.isEmpty()) {
+                            fallbackUrl = url
+                            fallbackName = name
+                            fallbackSize = size
+                            fallbackDigest = digest
+                        }
                     }
+                }
+
+                if (apkUrl.isEmpty() && fallbackUrl.isNotEmpty()) {
+                    apkUrl = fallbackUrl
+                    apkName = fallbackName
+                    apkSize = fallbackSize
+                    apkDigest = fallbackDigest
                 }
             }
 
             if (tag.isEmpty()) {
                 return@withContext UpdateCheckResult.Error("Release tag missing from GitHub response.")
             }
-            if (compareVersions(tag, currentVersion) > 0 && apkUrl.isNotEmpty()) {
-                UpdateCheckResult.UpdateAvailable(
-                    release = ReleaseInfo(
-                        versionTag = tag,
-                        releaseNotes = notes,
-                        apkDownloadUrl = apkUrl,
-                        apkFileName = apkName
-                    ),
-                    currentVersion = currentVersion
-                )
+            if (compareVersions(tag, currentVersion) > 0) {
+                if (apkUrl.isEmpty()) {
+                    UpdateCheckResult.Error("Release $tag is published, but no APK file is attached yet.")
+                } else {
+                    UpdateCheckResult.UpdateAvailable(
+                        release = ReleaseInfo(
+                            versionTag = tag,
+                            releaseNotes = notes,
+                            apkDownloadUrl = apkUrl,
+                            apkFileName = sanitizeFileName(apkName, tag),
+                            apkSizeBytes = apkSize,
+                            expectedSha256 = apkDigest,
+                            sha256AssetUrl = shaAssetUrl
+                        ),
+                        currentVersion = currentVersion
+                    )
+                }
             } else {
                 UpdateCheckResult.UpToDate(currentVersion)
             }
@@ -151,51 +330,202 @@ object UpdateChecker {
         githubRepo: String,
         currentVersion: String
     ): ChangelogResult = withContext(Dispatchers.IO) {
+        val repoUrl = if (isRepoConfigured(githubRepo)) {
+            "https://github.com/${githubRepo.trim()}/releases"
+        } else ""
         if (!isUrlConfigured(changelogUrl) && !isRepoConfigured(githubRepo)) {
-            return@withContext ChangelogResult.NotConfigured(
-                "Release notes link isn't added yet. Once you share your GitHub link, updates and full change notes will appear right here."
-            )
+            return@withContext bundledChangelog()
         }
         var connection: HttpURLConnection? = null
         try {
-            val targetUrl = if (isUrlConfigured(changelogUrl)) {
+            val useCustomUrl = isUrlConfigured(changelogUrl)
+            val targetUrl = if (useCustomUrl) {
                 changelogUrl.trim()
             } else {
                 "https://api.github.com/repos/${githubRepo.trim()}/releases/latest"
             }
-            val url = URL(targetUrl)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "MindAnchor-Android/$currentVersion")
-                if (!isUrlConfigured(changelogUrl)) {
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                }
-            }
+            connection = openWithRedirects(
+                startUrl = targetUrl,
+                currentVersion = currentVersion,
+                accept = if (useCustomUrl) null else "application/vnd.github+json"
+            )
             val code = connection.responseCode
             if (code !in 200..299) {
-                return@withContext ChangelogResult.Error("Could not load release notes (HTTP $code).")
+                return@withContext if (code == 404) {
+                    bundledChangelog(sourceUrl = repoUrl)
+                } else {
+                    bundledChangelog(sourceUrl = repoUrl).copy(
+                        badgeLabel = "Offline · $BUNDLED_VERSION_TAG"
+                    )
+                }
             }
             val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
-            if (!isUrlConfigured(changelogUrl)) {
+            if (!useCustomUrl) {
                 val json = JSONObject(raw)
                 val tag = json.optString("tag_name", "Latest release").ifBlank { "Latest release" }
-                val notes = json.optString("body", "No notes published for this release.").ifBlank { "No notes published for this release." }
-                val htmlUrl = json.optString("html_url", "")
-                ChangelogResult.Loaded(title = "Release $tag", body = notes, sourceUrl = htmlUrl)
+                val notes = json.optString("body", "").trim()
+                    .ifBlank { BUNDLED_RELEASE_NOTES }
+                val htmlUrl = json.optString("html_url", repoUrl)
+                ChangelogResult.Loaded(
+                    title = "Release $tag",
+                    body = notes,
+                    sourceUrl = htmlUrl,
+                    badgeLabel = "Latest on GitHub",
+                    isFallback = false
+                )
             } else {
                 ChangelogResult.Loaded(
                     title = "Release notes",
-                    body = raw.ifBlank { "No change notes found." },
-                    sourceUrl = changelogUrl.trim()
+                    body = raw.ifBlank { BUNDLED_RELEASE_NOTES },
+                    sourceUrl = changelogUrl.trim(),
+                    badgeLabel = "Remote Changelog",
+                    isFallback = false
                 )
             }
         } catch (_: Exception) {
-            ChangelogResult.Error("Unable to load release notes right now. Check your connection and try again.")
+            bundledChangelog(sourceUrl = repoUrl).copy(
+                badgeLabel = "Offline · $BUNDLED_VERSION_TAG"
+            )
         } finally {
             connection?.disconnect()
         }
+    }
+
+    /**
+     * Streams the APK directly from GitHub Releases into app cache, emits live progress,
+     * verifies SHA-256 when provided, and prepares it for in-device installation via FileProvider.
+     */
+    fun downloadUpdate(
+        context: Context,
+        release: ReleaseInfo,
+        currentVersion: String
+    ): Flow<UpdateDownloadState> = flow {
+        val appContext = context.applicationContext
+        val updatesDir = File(appContext.cacheDir, UPDATES_DIR).apply { mkdirs() }
+        // Remove stale APKs/part files before downloading a fresh update
+        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+
+        val targetName = sanitizeFileName(release.apkFileName, release.versionTag)
+        val partFile = File(updatesDir, "$targetName.part")
+        val finalFile = File(updatesDir, targetName)
+
+        emit(UpdateDownloadState.Downloading(0L, release.apkSizeBytes, if (release.apkSizeBytes > 0L) 0f else null))
+
+        var connection: HttpURLConnection? = null
+        try {
+            connection = openWithRedirects(
+                startUrl = release.apkDownloadUrl,
+                currentVersion = currentVersion,
+                accept = "application/octet-stream"
+            )
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                emit(UpdateDownloadState.Error("Download failed (HTTP $code). Please try again."))
+                return@flow
+            }
+
+            val headerLength = connection.contentLengthLong.takeIf { it > 0L } ?: 0L
+            val totalBytes = if (headerLength > 0L) headerLength else release.apkSizeBytes
+            val buffer = ByteArray(16 * 1024)
+            var downloaded = 0L
+            var lastEmitMs = 0L
+            var lastPercent = -1
+
+            connection.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        val progress = if (totalBytes > 0L) {
+                            (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                        } else null
+                        val pct = progress?.let { (it * 100).toInt() } ?: -1
+
+                        if (now - lastEmitMs >= 80L || pct != lastPercent) {
+                            lastEmitMs = now
+                            lastPercent = pct
+                            emit(UpdateDownloadState.Downloading(downloaded, totalBytes, progress))
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (partFile.length() <= 0L) {
+                runCatching { partFile.delete() }
+                emit(UpdateDownloadState.Error("Downloaded file was empty. Please try again."))
+                return@flow
+            }
+
+            emit(UpdateDownloadState.Verifying)
+
+            val expectedHash = release.expectedSha256.ifBlank {
+                if (release.sha256AssetUrl.isNotBlank()) {
+                    fetchExpectedSha256(release.sha256AssetUrl, currentVersion)
+                } else ""
+            }
+            if (expectedHash.isNotBlank()) {
+                val actualHash = computeSha256(partFile)
+                if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                    runCatching { partFile.delete() }
+                    emit(UpdateDownloadState.Error("Download verification failed (SHA-256 mismatch). Please retry."))
+                    return@flow
+                }
+            }
+
+            if (finalFile.exists()) runCatching { finalFile.delete() }
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                runCatching { partFile.delete() }
+            }
+
+            if (canInstallUpdates(appContext)) {
+                emit(UpdateDownloadState.ReadyToInstall(finalFile, release.versionTag))
+            } else {
+                emit(UpdateDownloadState.NeedsPermission(finalFile, release.versionTag))
+            }
+        } catch (ce: CancellationException) {
+            runCatching { partFile.delete() }
+            throw ce
+        } catch (e: Exception) {
+            runCatching { partFile.delete() }
+            emit(UpdateDownloadState.Error(e.message?.takeIf { it.isNotBlank() } ?: "Download failed. Check your connection and retry."))
+        } finally {
+            connection?.disconnect()
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun fetchExpectedSha256(url: String, currentVersion: String): String {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = openWithRedirects(url, currentVersion)
+            if (connection.responseCode !in 200..299) return ""
+            val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+            val candidate = text.split(Regex("\\s+")).firstOrNull().orEmpty().lowercase(Locale.US)
+            if (candidate.length == 64 && candidate.all { it in '0'..'9' || it in 'a'..'f' }) candidate else ""
+        } catch (_: Exception) {
+            ""
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun computeSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun canInstallUpdates(context: Context): Boolean {
@@ -213,52 +543,31 @@ object UpdateChecker {
         }
     }
 
-    fun downloadAndInstall(context: Context, release: ReleaseInfo): InstallStartResult {
+    /**
+     * Launches the Android system package installer for a downloaded APK using FileProvider.
+     */
+    fun launchApkInstaller(context: Context, apkFile: File): InstallLaunchResult {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            return InstallLaunchResult.Failed("Downloaded APK file is missing. Please download again.")
+        }
         if (!canInstallUpdates(context)) {
             openInstallPermissionSettings(context)
-            return InstallStartResult.NeedsInstallPermission
+            return InstallLaunchResult.NeedsPermission
         }
         return try {
-            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val request = DownloadManager.Request(release.apkDownloadUrl.toUri())
-                .setTitle("Mind Anchor ${release.versionTag}")
-                .setDescription("Downloading update APK")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, release.apkFileName)
-                .setMimeType("application/vnd.android.package-archive")
-
-            val downloadId = manager.enqueue(request)
-
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context, intent: Intent) {
-                    val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                    if (id != downloadId) return
-                    try {
-                        ctx.applicationContext.unregisterReceiver(this)
-                    } catch (_: IllegalArgumentException) {
-                    }
-                    try {
-                        val apkUri = manager.getUriForDownloadedFile(downloadId) ?: return
-                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(apkUri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        ctx.startActivity(installIntent)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-
-            val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-            ContextCompat.registerReceiver(
-                context.applicationContext,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
             )
-            InstallStartResult.Downloading(downloadId)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, APK_MIME)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            InstallLaunchResult.Launched
         } catch (e: Exception) {
-            InstallStartResult.Failed(e.message ?: "Could not start update download.")
+            InstallLaunchResult.Failed(e.message ?: "Could not open the Android installer.")
         }
     }
 }
