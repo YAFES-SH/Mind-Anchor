@@ -27,17 +27,19 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set +e
           chmod +x gradlew
           mkdir -p diag
+          : > diag/results.txt
 
           run_build() {
             name="$1"; shift
             echo "===== $name ====="
             "$@" --no-configuration-cache --stacktrace > "diag/${name}.log" 2>&1
-            echo "${name}_EXIT=$?" >> diag/results.txt
+            ec=$?
+            echo "${name}_EXIT=${ec}" >> diag/results.txt
+            echo "${name}_EXIT=${ec}"
           }
-
-          : > diag/results.txt
 
           # 1) Plain local-style debug build (no keystore env, fresh clone state)
           run_build assembleDebug ./gradlew :app:assembleDebug
@@ -55,12 +57,9 @@ jobs:
           # 4) Release build with the repo's real signing secrets, if configured
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "real_secrets_present=yes" >> diag/results.txt
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/upload-key.jks" || true
-            ls -l "$RUNNER_TEMP/upload-key.jks" >> diag/results.txt 2>&1 || true
-            # Keystore alias names only (no passwords) to spot alias mismatches
-            keytool -list -keystore "$RUNNER_TEMP/upload-key.jks" -storepass "$KEYSTORE_PASSWORD" >> diag/keystore-info.txt 2>&1 \
-              && echo "keystore_opens_with_store_password=yes" >> diag/results.txt \
-              || echo "keystore_opens_with_store_password=NO" >> diag/results.txt
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/upload-key.jks" 2>/dev/null
+            keytool -list -keystore "$RUNNER_TEMP/upload-key.jks" -storepass "$KEYSTORE_PASSWORD" > diag/keystore-info.txt 2>&1
+            echo "keytool_list_EXIT=${?}" >> diag/results.txt
             KEYSTORE_PATH="$RUNNER_TEMP/upload-key.jks" STORE_PASSWORD="$KEYSTORE_PASSWORD" KEY_PASSWORD="$KEY_PASSWORD" \
               run_build assembleReleaseRealSecrets ./gradlew :app:assembleRelease
             rm -f "$RUNNER_TEMP/upload-key.jks"
@@ -68,14 +67,57 @@ jobs:
             echo "real_secrets_present=no" >> diag/results.txt
           fi
 
+          ls -R app/build/outputs/apk >> diag/results.txt 2>&1
           cat diag/results.txt
-          ls -R app/build/outputs/apk 2>/dev/null || echo "no apk outputs" | tee -a diag/results.txt
+          exit 0
+
+      - name: Report findings as annotations and summary
+        if: always()
+        run: |
+          set +e
+          {
+            echo "## APK build diagnosis"
+            echo ""
+            echo '```text'
+            cat diag/results.txt 2>/dev/null
+            echo "--- keystore-info.txt ---"
+            cat diag/keystore-info.txt 2>/dev/null
+            echo '```'
+            for f in diag/*.log; do
+              echo ""
+              echo "### $f failures"
+              echo '```'
+              grep -n -E "FAILED|FAILURE:|Execution failed|What went wrong|error:|Keystore|keystore file|not found|Caused by:|Could not" "$f" | head -n 60
+              echo '```'
+              echo ""
+              echo "### $f tail"
+              echo '```'
+              tail -n 60 "$f"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+          echo "::error::DIAG RESULTS: $(tr '\n' ' ' < diag/results.txt 2>/dev/null)"
+          for f in diag/*.log; do
+            [ -f "$f" ] || continue
+            grep -E "FAILED|FAILURE:|Execution failed|What went wrong|Keystore file|Caused by:" "$f" 2>/dev/null \
+              | sort -u | head -n 25 | while IFS= read -r line; do
+                echo "::error::[$f] $line"
+              done
+          done
+          if [ -f diag/keystore-info.txt ]; then
+            grep -E "upload|keystore|password|Exception|error" diag/keystore-info.txt 2>/dev/null | head -n 10 | while IFS= read -r line; do
+              echo "::error::[keystore-info] $line"
+            done
+          fi
+          exit 0
 
       - name: Publish diagnosis as issue
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set +e
           {
             echo "## APK build diagnosis"
             echo ""
@@ -85,26 +127,24 @@ jobs:
             echo '```text'
             cat diag/results.txt 2>/dev/null
             echo ""
-            echo "--- keystore-info.txt (alias listing, secrets redacted) ---"
+            echo "--- keystore-info.txt ---"
             cat diag/keystore-info.txt 2>/dev/null
             echo '```'
             for f in diag/*.log; do
               [ -f "$f" ] || continue
               echo ""
-              echo "### $f — failures/errors"
+              echo "### $f — failure lines"
               echo '```text'
-              grep -n -E "FAILED|FAILURE:|What went wrong|error:|Execution failed|Keystore|keystore|not found|No such|Could not|Caused by" "$f" | head -n 80
+              grep -n -E "FAILED|FAILURE:|Execution failed|What went wrong|error:|Keystore|keystore file|not found|Caused by:|Could not" "$f" | head -n 60
               echo '```'
               echo ""
-              echo "### $f — last 120 lines"
+              echo "### $f — last 80 lines"
               echo '```text'
-              tail -n 120 "$f"
+              tail -n 80 "$f"
               echo '```'
             done
-          } > diag/body.md
-          # Emit key failure lines as annotations too (visible via API)
-          grep -h -E "FAILED|What went wrong" diag/*.log 2>/dev/null | sort -u | head -n 20 | while IFS= read -r line; do
-            echo "::error::$line"
-          done || true
-          head -c 60000 diag/body.md > diag/body-trunc.md
-          gh issue create --title "APK build diagnosis (run ${{ github.run_id }})" --body-file diag/body-trunc.md || echo "::error::failed to create diagnosis issue"
+          } > diag/body.md || true
+          head -c 60000 diag/body.md > diag/body-trunc.md || true
+          gh issue create --repo "${{ github.repository }}" --title "APK build diagnosis (run ${{ github.run_id }})" --body-file diag/body-trunc.md
+          echo "issue_create_EXIT=${?}"
+          exit 0
