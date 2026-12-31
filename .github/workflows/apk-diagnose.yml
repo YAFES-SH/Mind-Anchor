@@ -108,7 +108,7 @@ jobs:
           echo "::error::DIAG RESULTS: $(tr '\n' ' ' < diag/results.txt 2>/dev/null)"
           for f in diag/*.log; do
             [ -f "$f" ] || continue
-            grep -E "FAILED|FAILURE:|Execution failed|What went wrong|Keystore file|Caused by:" "$f" 2>/dev/null \
+            grep -E "FAILED|FAILURE:|Execution failed|What went wrong|Keystore file|Caused by:|Unresolved|error:" "$f" 2>/dev/null \
               | sort -u | head -n 25 | while IFS= read -r line; do
                 echo "::error::[$f] $line"
               done
