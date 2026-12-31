@@ -38,21 +38,21 @@ android {
   // unsigned APK instead of failing because my-upload-key.jks does not exist in the repo.
   val releaseStorePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotEmpty() }
   val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
-  val releaseKeystore = java.io.File(
+  val releaseKeystore = File(
     System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotEmpty() } ?: "${rootDir}/my-upload-key.jks"
   )
 
   fun loadKeystoreAliases(type: String): List<String>? = try {
-    val keyStore = java.security.KeyStore.getInstance(type)
+    val keyStore = KeyStore.getInstance(type)
     releaseKeystore.inputStream().use { keyStore.load(it, releaseStorePassword!!.toCharArray()) }
-    java.util.Collections.list(keyStore.aliases())
+    Collections.list(keyStore.aliases())
   } catch (e: Exception) {
     null
   }
 
   val detectedKeyAlias: String? =
     if (releaseKeystore.exists() && releaseStorePassword != null) {
-      (loadKeystoreAliases(java.security.KeyStore.getDefaultType()) ?: loadKeystoreAliases("JKS"))
+      (loadKeystoreAliases(KeyStore.getDefaultType()) ?: loadKeystoreAliases("JKS"))
         ?.singleOrNull()
     } else {
       null
