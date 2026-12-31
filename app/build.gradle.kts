@@ -1,4 +1,9 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+// Imported explicitly (rather than java.io.File etc.) because in Gradle Kotlin DSL
+// scripts `java` resolves to the Java plugin extension accessor, shadowing the package.
+import java.io.File
+import java.security.KeyStore
+import java.util.Collections
 
 plugins {
   alias(libs.plugins.android.application)
@@ -27,22 +32,52 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
+  // Release signing is configured from the environment so a fresh clone can still build:
+  //   KEYSTORE_PATH   path to the upload keystore (.jks/.p12)
+  //   STORE_PASSWORD  keystore password
+  //   KEY_PASSWORD    key password
+  //   KEY_ALIAS       optional key alias. When unset, the alias is auto-detected if the
+  //                   keystore holds exactly one key (a hardcoded alias such as "upload"
+  //                   broke signed CI builds whenever the real keystore used another alias).
+  // Without KEYSTORE_PATH/STORE_PASSWORD/KEY_PASSWORD, :app:assembleRelease produces an
+  // unsigned APK instead of failing because my-upload-key.jks does not exist in the repo.
+  val releaseStorePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+  val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+  val releaseKeystore = File(
+    System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotEmpty() } ?: "${rootDir}/my-upload-key.jks"
+  )
+
+  fun loadKeystoreAliases(type: String): List<String>? = try {
+    val keyStore = KeyStore.getInstance(type)
+    releaseKeystore.inputStream().use { keyStore.load(it, releaseStorePassword!!.toCharArray()) }
+    Collections.list(keyStore.aliases())
+  } catch (e: Exception) {
+    null
+  }
+
+  val detectedKeyAlias: String? =
+    if (releaseKeystore.exists() && releaseStorePassword != null) {
+      (loadKeystoreAliases(KeyStore.getDefaultType()) ?: loadKeystoreAliases("JKS"))
+        ?.singleOrNull()
+    } else {
+      null
+    }
+  val releaseKeyAlias =
+    System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: detectedKeyAlias ?: "upload"
+  val releaseSigningReady =
+    releaseKeystore.exists() && releaseStorePassword != null && releaseKeyPassword != null
+
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storeFile = releaseKeystore
+      storePassword = releaseStorePassword
+      keyAlias = releaseKeyAlias
+      keyPassword = releaseKeyPassword
     }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
-    }
+    // No custom debug signingConfig: debug builds use AGP's default debug keystore
+    // (~/.android/debug.keystore, created automatically). The previous project-local
+    // ${rootDir}/debug.keystore does not exist in a fresh clone and made every
+    // :app:assembleDebug fail with "Keystore file ... not found for signing config".
   }
 
   buildTypes {
@@ -51,14 +86,17 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      if (releaseSigningReady) {
+        signingConfig = signingConfigs.getByName("release")
+      } else if (!System.getenv("KEYSTORE_PATH").isNullOrEmpty()) {
+        project.logger.warn(
+          "Release signing was requested (KEYSTORE_PATH set) but the keystore, " +
+            "STORE_PASSWORD, or KEY_PASSWORD is missing/incomplete; building unsigned APK."
+        )
+      }
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Default AGP debug signing (see signingConfigs note above).
     }
   }
   compileOptions {

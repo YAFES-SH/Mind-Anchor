@@ -149,22 +149,32 @@ cd Mind-Anchor
 # 2. Run local unit tests
 ./gradlew :app:testDebugUnitTest
 
-# 3. Build a signed release APK
+# 3. Build a debug APK (works from a fresh clone; uses the standard auto-created debug key)
+./gradlew :app:assembleDebug
+
+# 4. Build a signed release APK
 export KEYSTORE_PATH=/path/to/your-upload-key.jks
 export STORE_PASSWORD=your_store_password
 export KEY_PASSWORD=your_key_password
+# Optional: only needed if your keystore holds more than one key.
+# export KEY_ALIAS=your_key_alias
 ./gradlew :app:assembleRelease
 ```
 
-Signed APKs are written to `app/build/outputs/apk/release/`.
+Signed APKs are written to `app/build/outputs/apk/release/`. Without the signing
+variables above, `:app:assembleRelease` still succeeds but produces an **unsigned**
+APK (`app-release-unsigned.apk`) for local testing.
 
 ### Automated Releases (GitHub Actions)
 
-Add these three repository secrets under **Settings → Secrets and variables → Actions** (key alias must be `upload`):
+Add these three repository secrets under **Settings → Secrets and variables → Actions**
+(the key alias is auto-detected when the keystore holds exactly one key — no need
+for it to be named `upload`):
 
 - `RELEASE_KEYSTORE_BASE64` — base64-encoded `.jks` upload keystore
 - `KEYSTORE_PASSWORD` — keystore password
 - `KEY_PASSWORD` — key alias password
+- `KEY_ALIAS` *(optional)* — key alias, only if the keystore holds multiple keys
 
 Then publish a release either from **Actions → Build & Publish APK Release → Run workflow**, or by pushing a tag:
 
