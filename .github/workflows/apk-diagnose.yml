@@ -2,6 +2,8 @@ name: APK Diagnose (temporary)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [arena/c48f24ea-mind-anchor]
 
 permissions:
   contents: read
