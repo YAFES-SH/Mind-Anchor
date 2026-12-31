@@ -1,0 +1,108 @@
+name: APK Diagnose (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  diagnose:
+    name: Diagnose APK builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Run build variants and capture results
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          mkdir -p diag
+
+          run_build() {
+            name="$1"; shift
+            echo "===== $name ====="
+            "$@" --no-configuration-cache --stacktrace > "diag/${name}.log" 2>&1
+            echo "${name}_EXIT=$?" >> diag/results.txt
+          }
+
+          : > diag/results.txt
+
+          # 1) Plain local-style debug build (no keystore env, fresh clone state)
+          run_build assembleDebug ./gradlew :app:assembleDebug
+
+          # 2) Release build signed with a throwaway keystore (alias "upload")
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test-upload.jks" -alias upload \
+            -storepass teststorepass -keypass testkeypass -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=APK Diagnose,O=Test,C=US" -noprompt
+          KEYSTORE_PATH="$RUNNER_TEMP/test-upload.jks" STORE_PASSWORD=teststorepass KEY_PASSWORD=testkeypass \
+            run_build assembleReleaseTestKeystore ./gradlew :app:assembleRelease
+
+          # 3) Plain local-style release build (no keystore env)
+          run_build assembleReleaseNoSecrets ./gradlew :app:assembleRelease
+
+          # 4) Release build with the repo's real signing secrets, if configured
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "real_secrets_present=yes" >> diag/results.txt
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/upload-key.jks" || true
+            ls -l "$RUNNER_TEMP/upload-key.jks" >> diag/results.txt 2>&1 || true
+            # Keystore alias names only (no passwords) to spot alias mismatches
+            keytool -list -keystore "$RUNNER_TEMP/upload-key.jks" -storepass "$KEYSTORE_PASSWORD" >> diag/keystore-info.txt 2>&1 \
+              && echo "keystore_opens_with_store_password=yes" >> diag/results.txt \
+              || echo "keystore_opens_with_store_password=NO" >> diag/results.txt
+            KEYSTORE_PATH="$RUNNER_TEMP/upload-key.jks" STORE_PASSWORD="$KEYSTORE_PASSWORD" KEY_PASSWORD="$KEY_PASSWORD" \
+              run_build assembleReleaseRealSecrets ./gradlew :app:assembleRelease
+            rm -f "$RUNNER_TEMP/upload-key.jks"
+          else
+            echo "real_secrets_present=no" >> diag/results.txt
+          fi
+
+          cat diag/results.txt
+          ls -R app/build/outputs/apk 2>/dev/null || echo "no apk outputs" | tee -a diag/results.txt
+
+      - name: Publish diagnosis as issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## APK build diagnosis"
+            echo ""
+            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "- Branch: \`${{ github.ref_name }}\`"
+            echo ""
+            echo '```text'
+            cat diag/results.txt 2>/dev/null
+            echo ""
+            echo "--- keystore-info.txt (alias listing, secrets redacted) ---"
+            cat diag/keystore-info.txt 2>/dev/null
+            echo '```'
+            for f in diag/*.log; do
+              [ -f "$f" ] || continue
+              echo ""
+              echo "### $f — failures/errors"
+              echo '```text'
+              grep -n -E "FAILED|FAILURE:|What went wrong|error:|Execution failed|Keystore|keystore|not found|No such|Could not|Caused by" "$f" | head -n 80
+              echo '```'
+              echo ""
+              echo "### $f — last 120 lines"
+              echo '```text'
+              tail -n 120 "$f"
+              echo '```'
+            done
+          } > diag/body.md
+          # Emit key failure lines as annotations too (visible via API)
+          grep -h -E "FAILED|What went wrong" diag/*.log 2>/dev/null | sort -u | head -n 20 | while IFS= read -r line; do
+            echo "::error::$line"
+          done || true
+          head -c 60000 diag/body.md > diag/body-trunc.md
+          gh issue create --title "APK build diagnosis (run ${{ github.run_id }})" --body-file diag/body-trunc.md || echo "::error::failed to create diagnosis issue"
