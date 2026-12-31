@@ -1,16 +1,25 @@
 package com.example.ui
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,8 +72,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -78,9 +89,12 @@ import com.example.data.CardEntity
 import com.example.data.ReviewGrade
 import com.example.data.Sm2
 import com.example.ui.components.ReminderScheduleModal
-import com.example.ui.theme.CardColorTheme
+import com.example.ui.theme.CardPaletteStyle
 import com.example.ui.theme.LocalGradeColors
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.Motion
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.resolveCardPalette
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -187,7 +201,7 @@ fun StudyScreen(
                 else -> {
                     val card = state.currentCard ?: return@Box
                     val palette = remember(state.currentCardColorKey) {
-                        CardColorTheme.fromKey(state.currentCardColorKey)
+                        resolveCardPalette(state.currentCardColorKey)
                     }
 
                     Column(
@@ -274,13 +288,26 @@ fun StudyScreen(
                                 }
                             }
 
-                            PearlescentFlashcard(
-                                card = card,
-                                palette = palette,
-                                isDark = isDark,
-                                revealed = state.isAnswerRevealed,
-                                onTapToReveal = viewModel::revealAnswer
-                            )
+                            AnimatedContent(
+                                targetState = card,
+                                contentKey = { "${it.id}-${it.dueDate}" },
+                                transitionSpec = {
+                                    (slideInHorizontally(Motion.slide) { it / 3 } + fadeIn(tween(180))) togetherWith
+                                        (slideOutHorizontally(Motion.slide) { -it / 3 } + fadeOut(tween(120)))
+                                },
+                                label = "next_card"
+                            ) { shown ->
+                                val shownKey = shown.colorKey.ifBlank { state.deckColors[shown.deckId] ?: state.deckColorKey }
+                                val shownPalette = remember(shownKey) { resolveCardPalette(shownKey) }
+                                val isCurrent = shown.id == card.id && shown.dueDate == card.dueDate
+                                PearlescentFlashcard(
+                                    card = shown,
+                                    palette = shownPalette,
+                                    isDark = isDark,
+                                    revealed = isCurrent && state.isAnswerRevealed,
+                                    onTapToReveal = viewModel::revealAnswer
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -332,7 +359,7 @@ fun StudyScreen(
 @Composable
 private fun PearlescentFlashcard(
     card: CardEntity,
-    palette: CardColorTheme,
+    palette: CardPaletteStyle,
     isDark: Boolean,
     revealed: Boolean,
     onTapToReveal: () -> Unit
@@ -342,10 +369,26 @@ private fun PearlescentFlashcard(
     val subtitleInk = palette.onCardSubtitle(isDark)
     val cardShape = remember { RoundedCornerShape(28.dp) }
 
+    var showBack by remember(card.id, card.dueDate) { mutableStateOf(revealed) }
+    val rotation = remember(card.id, card.dueDate) { Animatable(0f) }
+
+    LaunchedEffect(revealed) {
+        if (revealed && !showBack) {
+            rotation.animateTo(90f, tween(140, easing = FastOutLinearInEasing))
+            showBack = true
+            rotation.snapTo(-90f)
+            rotation.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 380f))
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 300.dp)
+            .graphicsLayer {
+                rotationY = rotation.value
+                cameraDistance = 12f * density
+            }
             .clip(cardShape)
             .background(brush = palette.cardBrush(isDark))
             .border(1.dp, palette.cardBorder(isDark), cardShape)
@@ -367,42 +410,10 @@ private fun PearlescentFlashcard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.frostedPillBg(isDark))
-                        .border(1.dp, palette.frostedPillBorder(isDark), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "QUESTION",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent
-                    )
-                }
-                Text(
-                    text = if (card.repetitions > 0) "Rep ${card.repetitions} · ${Sm2.formatInterval(card.intervalDays)}" else "New",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = subtitleInk
-                )
-            }
-
-            Text(
-                text = card.front,
-                style = MaterialTheme.typography.headlineMedium,
-                color = titleInk,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("study_card_front")
-            )
-
-            AnimatedVisibility(
-                visible = revealed,
-                enter = fadeIn(tween(130)) + expandVertically(tween(160)),
-                exit = fadeOut(tween(90))
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HorizontalDivider(color = palette.frostedPillBorder(isDark))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -411,23 +422,45 @@ private fun PearlescentFlashcard(
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "ANSWER",
+                            text = if (showBack) "ANSWER" else "QUESTION",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = titleInk
+                            color = if (showBack) titleInk else accent
                         )
                     }
-                    Text(
-                        text = card.back,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = titleInk,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("study_card_back")
-                    )
+                    if (card.chapter.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(1.dp, palette.frostedPillBorder(isDark), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = card.chapter.trim(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = subtitleInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
+                Text(
+                    text = if (card.repetitions > 0) "Rep ${card.repetitions} · ${Sm2.formatInterval(card.intervalDays)}" else "New",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtitleInk
+                )
             }
 
-            if (!revealed) {
+            if (!showBack) {
+                Text(
+                    text = card.front,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = titleInk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_card_front")
+                )
                 Spacer(modifier = Modifier.height(26.dp))
                 Text(
                     text = "Recall the answer first, then tap to flip.",
@@ -435,6 +468,24 @@ private fun PearlescentFlashcard(
                     color = subtitleInk,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Text(
+                    text = card.front,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = subtitleInk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_card_front")
+                )
+                HorizontalDivider(color = palette.frostedPillBorder(isDark))
+                Text(
+                    text = card.back,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = titleInk,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_card_back")
                 )
             }
         }
@@ -447,6 +498,7 @@ private fun GradeButtonsBar(
     onGrade: (ReviewGrade) -> Unit
 ) {
     val gradeColors = LocalGradeColors.current
+    val view = LocalView.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -469,7 +521,10 @@ private fun GradeButtonsBar(
                 interval = Sm2.previewIntervalLabel(card, ReviewGrade.AGAIN),
                 accent = gradeColors.again,
                 container = gradeColors.againContainer,
-                onClick = { onGrade(ReviewGrade.AGAIN) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                    onGrade(ReviewGrade.AGAIN)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("grade_again_button")
@@ -489,7 +544,10 @@ private fun GradeButtonsBar(
                 interval = Sm2.previewIntervalLabel(card, ReviewGrade.GOOD),
                 accent = gradeColors.good,
                 container = gradeColors.goodContainer,
-                onClick = { onGrade(ReviewGrade.GOOD) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    onGrade(ReviewGrade.GOOD)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("grade_good_button")
@@ -499,7 +557,10 @@ private fun GradeButtonsBar(
                 interval = Sm2.previewIntervalLabel(card, ReviewGrade.EASY),
                 accent = gradeColors.easy,
                 container = gradeColors.easyContainer,
-                onClick = { onGrade(ReviewGrade.EASY) },
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    onGrade(ReviewGrade.EASY)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("grade_easy_button")
@@ -517,11 +578,18 @@ private fun GradeButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         modifier = modifier
+            .pressScale(interaction, pressed = 0.94f)
             .heightIn(min = 66.dp)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.material3.ripple(),
+                role = Role.Button,
+                onClick = onClick
+            ),
         shape = RoundedCornerShape(18.dp),
         color = container,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))

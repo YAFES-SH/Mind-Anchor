@@ -111,6 +111,12 @@ interface ReviewLogDao {
     @Query("SELECT * FROM review_logs ORDER BY reviewedAt DESC")
     fun observeAll(): Flow<List<ReviewLogEntity>>
 
+    @Query(
+        """SELECT date(reviewedAt/1000,'unixepoch','localtime') AS day, quality, COUNT(*) AS n
+           FROM review_logs GROUP BY day, quality"""
+    )
+    fun observeDailyCounts(): Flow<List<DailyQualityCount>>
+
     @Query("SELECT * FROM review_logs ORDER BY reviewedAt ASC")
     suspend fun getAll(): List<ReviewLogEntity>
 

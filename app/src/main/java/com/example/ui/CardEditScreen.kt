@@ -68,8 +68,8 @@ import com.example.ui.components.ReminderDatePickerDialog
 import com.example.ui.components.ReminderRepeatToggle
 import com.example.ui.components.ReminderTimePickerDialog
 import com.example.ui.components.findFragmentActivity
-import com.example.ui.theme.CardColorTheme
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.resolveCardPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +82,7 @@ fun CardEditScreen(
     val context = LocalContext.current
     val front = viewModel.front
     val back = viewModel.back
+    val chapter = viewModel.chapter
     val colorKey by viewModel.colorKey.collectAsStateWithLifecycle()
     val reminderEnabled by viewModel.reminderEnabled.collectAsStateWithLifecycle()
     val reminderHour by viewModel.reminderHour.collectAsStateWithLifecycle()
@@ -90,7 +91,7 @@ fun CardEditScreen(
     val reminderDateMillis by viewModel.reminderDateMillis.collectAsStateWithLifecycle()
 
     val isDark = LocalIsDarkTheme.current
-    val palette = remember(colorKey) { CardColorTheme.fromKey(colorKey) }
+    val palette = remember(colorKey) { resolveCardPalette(colorKey) }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -230,7 +231,7 @@ fun CardEditScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = palette.displayName.uppercase(),
+                                text = if (chapter.isNotBlank()) chapter.trim().uppercase() else palette.displayName.uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = palette.onCardAccent(isDark)
                             )
@@ -292,6 +293,35 @@ fun CardEditScreen(
                         selectedKey = colorKey,
                         onSelect = viewModel::updateColorKey
                     )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "CHAPTER (NAME OR NUMBER)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = palette.accent(isDark)
+                        )
+                        OutlinedTextField(
+                            value = chapter,
+                            onValueChange = viewModel::updateChapter,
+                            placeholder = { Text("e.g., Chapter 1 or Cell Division") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("card_chapter_input")
+                        )
+                    }
                 }
 
                 Surface(

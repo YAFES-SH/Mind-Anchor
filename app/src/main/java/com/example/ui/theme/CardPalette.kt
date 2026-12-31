@@ -213,3 +213,180 @@ enum class CardColorTheme(
         }
     }
 }
+
+/**
+ * Unified immutable style for both preset [CardColorTheme] values and user-picked
+ * custom `#RRGGBB` hex colors.
+ */
+@Immutable
+data class CardPaletteStyle(
+    val key: String,
+    val displayName: String,
+    val accentLight: Color,
+    val accentDark: Color,
+    val lightGradStart: Color,
+    val lightGradMid: Color,
+    val lightGradEnd: Color,
+    val darkGradStart: Color,
+    val darkGradMid: Color,
+    val darkGradEnd: Color,
+    val onCardAccentLight: Color,
+    val onCardAccentDark: Color,
+    val isCustom: Boolean = false
+) {
+    private val cardBrushLight = Brush.linearGradient(
+        colors = listOf(lightGradStart, lightGradMid, lightGradEnd),
+        start = Offset(0f, Float.POSITIVE_INFINITY),
+        end = Offset(Float.POSITIVE_INFINITY, 0f)
+    )
+    private val cardBrushDark = Brush.linearGradient(
+        colors = listOf(darkGradStart, darkGradMid, darkGradEnd),
+        start = Offset(0f, Float.POSITIVE_INFINITY),
+        end = Offset(Float.POSITIVE_INFINITY, 0f)
+    )
+    private val badgeBrushLight = Brush.linearGradient(
+        colors = listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.36f)),
+        start = Offset(0f, Float.POSITIVE_INFINITY),
+        end = Offset(Float.POSITIVE_INFINITY, 0f)
+    )
+    private val badgeBrushDark = Brush.linearGradient(
+        colors = listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.28f)),
+        start = Offset(0f, Float.POSITIVE_INFINITY),
+        end = Offset(Float.POSITIVE_INFINITY, 0f)
+    )
+
+    fun accent(dark: Boolean): Color = if (dark) accentDark else accentLight
+    fun onCardAccent(dark: Boolean): Color = if (dark) onCardAccentDark else onCardAccentLight
+    fun onCardTitle(dark: Boolean): Color = if (dark) Color(0xFFF8FAFC) else Color.White
+    fun onCardSubtitle(dark: Boolean): Color = Color.White.copy(alpha = if (dark) 0.80f else 0.86f)
+    fun border(dark: Boolean): Color = if (dark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.30f)
+    fun solidFill(dark: Boolean): Color = if (dark) darkGradMid else lightGradMid
+    fun cardBrush(dark: Boolean): Brush = if (dark) cardBrushDark else cardBrushLight
+    fun glassCardBrush(dark: Boolean): Brush = if (dark) cardBrushDark else cardBrushLight
+    fun glassBorder(dark: Boolean): Color = Color.White.copy(alpha = if (dark) 0.26f else 0.38f)
+    fun cardBorder(dark: Boolean): Color = Color.White.copy(alpha = if (dark) 0.14f else 0.24f)
+    fun frostedPillBg(dark: Boolean): Color = Color.White.copy(alpha = if (dark) 0.16f else 0.22f)
+    fun frostedPillBorder(dark: Boolean): Color = Color.White.copy(alpha = if (dark) 0.26f else 0.38f)
+    fun badgeBrush(dark: Boolean): Brush = if (dark) badgeBrushDark else badgeBrushLight
+}
+
+private val presetStyleCache: Map<String, CardPaletteStyle> = CardColorTheme.entries.associate { theme ->
+    theme.key to CardPaletteStyle(
+        key = theme.key,
+        displayName = theme.displayName,
+        accentLight = theme.accentLight,
+        accentDark = theme.accentDark,
+        lightGradStart = theme.lightGradStart,
+        lightGradMid = theme.lightGradMid,
+        lightGradEnd = theme.lightGradEnd,
+        darkGradStart = theme.darkGradStart,
+        darkGradMid = theme.darkGradMid,
+        darkGradEnd = theme.darkGradEnd,
+        onCardAccentLight = theme.onCardAccentLight,
+        onCardAccentDark = theme.onCardAccentDark,
+        isCustom = false
+    )
+}
+
+private val customStyleCache = java.util.concurrent.ConcurrentHashMap<String, CardPaletteStyle>()
+
+fun CardColorTheme.toStyle(): CardPaletteStyle = presetStyleCache.getValue(this.key)
+
+fun isCustomHexColor(key: String?): Boolean {
+    return parseHexColor(key) != null
+}
+
+fun parseHexColor(raw: String?): Color? {
+    val s = raw?.trim().orEmpty()
+    if (!s.startsWith("#")) return null
+    val hex = s.substring(1)
+    if (hex.length != 6 && hex.length != 8) return null
+    val parsed = hex.toLongOrNull(16) ?: return null
+    val argb = if (hex.length == 6) (0xFF000000L or parsed) else parsed
+    return Color(
+        red = ((argb shr 16) and 0xFFL).toInt(),
+        green = ((argb shr 8) and 0xFFL).toInt(),
+        blue = (argb and 0xFFL).toInt(),
+        alpha = ((argb shr 24) and 0xFFL).toInt()
+    )
+}
+
+fun colorToHex(color: Color): String {
+    val r = (color.red * 255f).toInt().coerceIn(0, 255)
+    val g = (color.green * 255f).toInt().coerceIn(0, 255)
+    val b = (color.blue * 255f).toInt().coerceIn(0, 255)
+    return String.format(java.util.Locale.US, "#%02X%02X%02X", r, g, b)
+}
+
+fun hsvToColor(hue: Float, saturation: Float, value: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val s = saturation.coerceIn(0f, 1f)
+    val v = value.coerceIn(0f, 1f)
+    val c = v * s
+    val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+    val m = v - c
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(red = r1 + m, green = g1 + m, blue = b1 + m, alpha = 1f)
+}
+
+fun colorToHsv(color: Color): Triple<Float, Float, Float> {
+    val r = color.red
+    val g = color.green
+    val b = color.blue
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    val h = when {
+        delta == 0f -> 0f
+        max == r -> 60f * (((g - b) / delta) % 6f)
+        max == g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+    val s = if (max == 0f) 0f else delta / max
+    return Triple(h, s, max)
+}
+
+fun resolveCardPalette(key: String?): CardPaletteStyle {
+    val clean = key?.trim().orEmpty()
+    val preset = presetStyleCache[clean.lowercase(java.util.Locale.ROOT)]
+    if (preset != null) return preset
+
+    val customColor = parseHexColor(clean) ?: return presetStyleCache.getValue(CardColorTheme.MINT.key)
+    val normalizedHex = colorToHex(customColor)
+    return customStyleCache.getOrPut(normalizedHex) {
+        val (h, s, v) = colorToHsv(customColor)
+        val lightSat = s.coerceIn(0.32f, 0.92f)
+        val clampedVal = v.coerceIn(0.36f, 0.88f)
+        val lightStart = hsvToColor(h - 6f, (lightSat + 0.08f).coerceAtMost(1f), (clampedVal * 0.44f).coerceAtLeast(0.14f))
+        val lightMid = hsvToColor(h, lightSat, (clampedVal * 0.72f).coerceAtLeast(0.24f))
+        val lightEnd = hsvToColor(h + 8f, (lightSat * 0.92f).coerceAtLeast(0.28f), (clampedVal * 1.05f).coerceAtMost(0.92f))
+        val darkStart = hsvToColor(h - 8f, (lightSat + 0.06f).coerceAtMost(1f), (clampedVal * 0.28f).coerceAtLeast(0.10f))
+        val darkMid = hsvToColor(h, lightSat, (clampedVal * 0.50f).coerceAtLeast(0.18f))
+        val darkEnd = hsvToColor(h + 8f, (lightSat * 0.92f).coerceAtLeast(0.28f), (clampedVal * 0.76f).coerceAtMost(0.78f))
+        val softLightAccent = hsvToColor(h, (lightSat * 0.28f).coerceAtMost(0.32f), 0.98f)
+        val softDarkAccent = hsvToColor(h, (lightSat * 0.45f).coerceAtMost(0.48f), 0.95f)
+        CardPaletteStyle(
+            key = normalizedHex,
+            displayName = "Custom",
+            accentLight = lightMid,
+            accentDark = softDarkAccent,
+            lightGradStart = lightStart,
+            lightGradMid = lightMid,
+            lightGradEnd = lightEnd,
+            darkGradStart = darkStart,
+            darkGradMid = darkMid,
+            darkGradEnd = darkEnd,
+            onCardAccentLight = softLightAccent,
+            onCardAccentDark = softDarkAccent,
+            isCustom = true
+        )
+    }
+}
+

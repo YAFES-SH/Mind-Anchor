@@ -3,6 +3,8 @@
 # so cold start and first tab-switch/scroll avoid JIT warmup stutter on Android 11-17.
 
 # Application & startup
+HSPLcom/example/**->**(**)**
+Lcom/example/**;
 Lcom/example/RecallApplication;
 HSPLcom/example/RecallApplication;->onCreate()V
 Lcom/example/MainActivity;

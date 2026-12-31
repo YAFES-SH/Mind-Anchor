@@ -3,16 +3,14 @@ package com.example.ui.components
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -23,7 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -41,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Biotech
 import androidx.compose.material.icons.rounded.Calculate
@@ -53,15 +52,21 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,29 +76,49 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.example.MainActivity
 import com.example.data.ProfileImageHelper
 import com.example.ui.theme.CardColorTheme
+import com.example.ui.theme.CardPaletteStyle
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.Motion
 import com.example.ui.theme.NavPillDarkBg
 import com.example.ui.theme.NavPillLightBg
+import com.example.ui.theme.colorToHex
+import com.example.ui.theme.colorToHsv
+import com.example.ui.theme.hsvToColor
+import com.example.ui.theme.isCustomHexColor
+import com.example.ui.theme.parseHexColor
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.resolveCardPalette
+import com.example.ui.theme.toStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -297,15 +322,30 @@ fun PearlescentSquircleBadge(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp
 ) {
+    PearlescentSquircleBadge(
+        palette = colorTheme.toStyle(),
+        icon = icon,
+        modifier = modifier,
+        size = size
+    )
+}
+
+@Composable
+fun PearlescentSquircleBadge(
+    palette: CardPaletteStyle,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp
+) {
     val isDark = LocalIsDarkTheme.current
-    val rimColor = colorTheme.glassBorder(isDark)
+    val rimColor = palette.glassBorder(isDark)
     val shape = remember(size) { RoundedCornerShape(size * 0.30f) }
 
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(brush = colorTheme.badgeBrush(isDark))
+            .background(brush = palette.badgeBrush(isDark))
             .border(
                 width = 1.dp,
                 color = rimColor,
@@ -322,6 +362,20 @@ fun PearlescentSquircleBadge(
     }
 }
 
+private val RainbowSweepBrush = Brush.sweepGradient(
+    colors = listOf(
+        Color(0xFFFF3B30),
+        Color(0xFFFF9500),
+        Color(0xFFFFCC00),
+        Color(0xFF34C759),
+        Color(0xFF00C7BE),
+        Color(0xFF007AFF),
+        Color(0xFF5856D6),
+        Color(0xFFFF2D55),
+        Color(0xFFFF3B30)
+    )
+)
+
 @Composable
 fun ColorSwatchPicker(
     selectedKey: String,
@@ -329,6 +383,10 @@ fun ColorSwatchPicker(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
+    var showCustomDialog by remember { mutableStateOf(false) }
+    val customSelected = isCustomHexColor(selectedKey)
+    val customStyle = if (customSelected) resolveCardPalette(selectedKey) else null
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -336,6 +394,44 @@ fun ColorSwatchPicker(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Custom color picker circle (rainbow ring)
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(RainbowSweepBrush)
+                .border(
+                    width = if (customSelected) 2.5.dp else 1.2.dp,
+                    color = if (customSelected) MaterialTheme.colorScheme.onBackground else Color.White.copy(alpha = 0.55f),
+                    shape = CircleShape
+                )
+                .clickable(role = Role.Button) { showCustomDialog = true }
+                .testTag("color_swatch_custom"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (customStyle != null) {
+                            Modifier.background(brush = customStyle.cardBrush(isDark))
+                        } else {
+                            Modifier.background(color = MaterialTheme.colorScheme.surface)
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (customSelected) Icons.Rounded.Check else Icons.Rounded.Add,
+                    contentDescription = "Pick custom color",
+                    tint = if (customSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
         CardColorTheme.entries.forEach { palette ->
             val selected = palette.key.equals(selectedKey, ignoreCase = true)
             Box(
@@ -364,6 +460,152 @@ fun ColorSwatchPicker(
             }
         }
     }
+
+    if (showCustomDialog) {
+        val initialColor = remember(selectedKey) {
+            parseHexColor(selectedKey) ?: resolveCardPalette(selectedKey).lightGradMid
+        }
+        CustomColorPickerDialog(
+            initialColor = initialColor,
+            onDismiss = { showCustomDialog = false },
+            onConfirm = { hex ->
+                onSelect(hex)
+                showCustomDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomColorPickerDialog(
+    initialColor: Color,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val initialHsv = remember(initialColor) { colorToHsv(initialColor) }
+    var hue by remember { mutableFloatStateOf(initialHsv.first) }
+    var saturation by remember { mutableFloatStateOf(initialHsv.second.coerceIn(0.35f, 0.92f)) }
+    var value by remember { mutableFloatStateOf(initialHsv.third.coerceIn(0.42f, 0.88f)) }
+
+    val pickedColor = hsvToColor(hue, saturation, value)
+    val hexCode = colorToHex(pickedColor)
+    val previewStyle = resolveCardPalette(hexCode)
+
+    val hueGradient = remember {
+        Brush.horizontalGradient(
+            colors = listOf(
+                hsvToColor(0f, 0.9f, 0.95f),
+                hsvToColor(60f, 0.9f, 0.95f),
+                hsvToColor(120f, 0.9f, 0.95f),
+                hsvToColor(180f, 0.9f, 0.95f),
+                hsvToColor(240f, 0.9f, 0.95f),
+                hsvToColor(300f, 0.9f, 0.95f),
+                hsvToColor(360f, 0.9f, 0.95f)
+            )
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pick custom color", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(brush = previewStyle.cardBrush(isDark))
+                        .border(1.dp, previewStyle.cardBorder(isDark), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Preview deck",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = previewStyle.onCardTitle(isDark)
+                            )
+                            Text(
+                                text = hexCode,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = previewStyle.onCardSubtitle(isDark)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(pickedColor)
+                                .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Hue", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(hueGradient)
+                    )
+                    Slider(
+                        value = hue,
+                        onValueChange = { hue = it },
+                        valueRange = 0f..360f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = hsvToColor(hue, 0.9f, 0.9f),
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent
+                        ),
+                        modifier = Modifier.testTag("custom_color_hue_slider")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Richness", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = saturation,
+                        onValueChange = { saturation = it },
+                        valueRange = 0.25f..1f,
+                        modifier = Modifier.testTag("custom_color_saturation_slider")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Brightness", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = value,
+                        onValueChange = { value = it },
+                        valueRange = 0.35f..0.95f,
+                        modifier = Modifier.testTag("custom_color_value_slider")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(hexCode) },
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("custom_color_confirm_button")
+            ) {
+                Text("Use color", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Immutable
@@ -381,16 +623,12 @@ private val DockInactiveInk = Color(0xFFB8C2D6)
 private val DockBorderDark = Color(0xFF2D364A)
 private val DockBorderLight = Color(0xFF222938)
 private val DockPillShape = RoundedCornerShape(999.dp)
-private val DockSlideSpring = spring<Float>(
-    dampingRatio = 0.86f,
-    stiffness = Spring.StiffnessMediumLow
-)
 
 /**
- * Ultra-smooth split floating dock modeled for zero-reflow 60/120fps on Android 11–17:
- * - Left capsule uses static equal-width slots (ZERO animated weight relayouts!)
- *   with a single solid pill indicator gliding smoothly via GPU `graphicsLayer { translationX }`.
- * - Right detached circular orb holds Settings — never expands.
+ * Split floating dock with a single flying/morphing indicator drawn behind the row:
+ * - Travels continuously Home -> Revise -> Stats -> Settings using [Motion.indicator].
+ * - Morphs from a white pill inside the left capsule into a primary-colored circle on the orb.
+ * - Mirrors horizontally for RTL locales and fires CONTEXT_CLICK haptics on tab switches.
  */
 @Composable
 fun FloatingPillNavBar(
@@ -404,26 +642,28 @@ fun FloatingPillNavBar(
     val borderCol = if (isDark) DockBorderDark else DockBorderLight
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val view = LocalView.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val mainTabs = remember(tabs) { if (tabs.size > 1) tabs.dropLast(1) else tabs }
     val trailingTab = remember(tabs) { if (tabs.size > 1) tabs.last() else null }
 
-    val activeMainIndex = remember(mainTabs, selectedRoute) {
-        mainTabs.indexOfFirst { it.route == selectedRoute }
+    val selectedIndex = remember(tabs, selectedRoute) {
+        tabs.indexOfFirst { it.route == selectedRoute }.coerceAtLeast(0)
     }
-    val hasActiveMain = activeMainIndex >= 0
-    val targetIndex = if (hasActiveMain) activeMainIndex.toFloat() else 0f
-    // Keep State objects (no `by`) so animation ticks happen ONLY inside graphicsLayer without recomposing the dock!
-    val animatedIndexState = animateFloatAsState(
-        targetValue = targetIndex,
-        animationSpec = DockSlideSpring,
-        label = "dock_slide_index"
+    val position = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = Motion.indicator,
+        label = "dock_position"
     )
-    val indicatorAlphaState = animateFloatAsState(
-        targetValue = if (hasActiveMain) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "dock_indicator_alpha"
-    )
+    val dockInteraction = remember { MutableInteractionSource() }
+
+    val triggerSelect: (String) -> Unit = remember(onSelectTab, view) {
+        { route ->
+            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            onSelectTab(route)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -435,72 +675,99 @@ fun FloatingPillNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 420.dp),
+                .widthIn(max = 420.dp)
+                .pressScale(dockInteraction, pressed = 0.99f)
+                .drawBehind {
+                    val orb = 62.dp.toPx()
+                    val gap = 10.dp.toPx()
+                    val inset = 6.dp.toPx()
+                    val capsule = size.width - orb - gap
+                    val slot = (capsule - 2f * inset) / mainTabs.size.coerceAtLeast(1)
+
+                    fun mirrorX(left: Float, w: Float): Float =
+                        if (isRtl) size.width - left - w else left
+
+                    // Capsule background
+                    drawRoundRect(
+                        color = pillBg,
+                        topLeft = Offset(mirrorX(0f, capsule), 0f),
+                        size = Size(capsule, orb),
+                        cornerRadius = CornerRadius(orb / 2f)
+                    )
+                    // Detached Settings orb background
+                    val orbLeft = mirrorX(capsule + gap, orb)
+                    drawCircle(
+                        color = pillBg,
+                        radius = orb / 2f,
+                        center = Offset(orbLeft + orb / 2f, orb / 2f)
+                    )
+
+                    fun rect(i: Int): Rect {
+                        return if (i < mainTabs.size) {
+                            val left = inset + i * slot
+                            Rect(Offset(mirrorX(left, slot), inset), Size(slot, orb - 2f * inset))
+                        } else {
+                            Rect(Offset(orbLeft, 0f), Size(orb, orb))
+                        }
+                    }
+
+                    val maxIndex = (tabs.size - 1).coerceAtLeast(0)
+                    val p = position.value.coerceIn(0f, maxIndex.toFloat())
+                    val i = p.toInt().coerceAtMost((maxIndex - 1).coerceAtLeast(0))
+                    val r = if (maxIndex == 0) rect(0) else lerp(rect(i), rect(i + 1), p - i)
+                    val morphToOrb = if (mainTabs.isNotEmpty()) {
+                        (p - (mainTabs.size - 1).toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    val indicatorColor = lerp(DockActiveChipBg, primary, morphToOrb)
+
+                    drawRoundRect(
+                        color = indicatorColor,
+                        topLeft = r.topLeft,
+                        size = r.size,
+                        cornerRadius = CornerRadius(r.height / 2f)
+                    )
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Left capsule: Home, Revise, Stats — zero layout thrash & zero per-frame recomposition!
+            // Left capsule borders & interactive tab slots (background drawn on parent Row)
             Surface(
                 modifier = Modifier
                     .weight(1f)
                     .height(62.dp),
                 shape = DockPillShape,
-                color = pillBg,
+                color = Color.Transparent,
                 border = BorderStroke(1.2.dp, borderCol)
             ) {
-                BoxWithConstraints(
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(6.dp)
+                        .padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val slotCount = mainTabs.size.coerceAtLeast(1)
-                    val slotWidthDp = maxWidth / slotCount
-                    val slotWidthPx = constraints.maxWidth.toFloat() / slotCount.toFloat()
-
-                    // Single GPU-animated sliding white pill indicator (draw/layer phase only)
-                    Box(
-                        modifier = Modifier
-                            .width(slotWidthDp)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                translationX = animatedIndexState.value * slotWidthPx
-                                alpha = indicatorAlphaState.value
-                            }
-                            .background(
-                                color = DockActiveChipBg,
-                                shape = DockPillShape
-                            )
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        mainTabs.forEach { tab ->
-                            val selected = tab.route == selectedRoute
-                            val onTabClick = remember(tab.route, onSelectTab) { { onSelectTab(tab.route) } }
-                            DockTabSlot(
-                                tab = tab,
-                                selected = selected,
-                                onClick = onTabClick,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                        }
+                    mainTabs.forEach { tab ->
+                        val selected = tab.route == selectedRoute
+                        val onTabClick = remember(tab.route, triggerSelect) { { triggerSelect(tab.route) } }
+                        DockTabSlot(
+                            tab = tab,
+                            selected = selected,
+                            onClick = onTabClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
                     }
                 }
             }
 
-            // Right detached circular button: Settings (never expands!)
+            // Right detached circular button: Settings
             if (trailingTab != null) {
-                val onOrbClick = remember(trailingTab.route, onSelectTab) { { onSelectTab(trailingTab.route) } }
+                val onOrbClick = remember(trailingTab.route, triggerSelect) { { triggerSelect(trailingTab.route) } }
                 DockSettingsOrb(
                     tab = trailingTab,
                     selected = trailingTab.route == selectedRoute,
                     primary = primary,
                     onPrimary = onPrimary,
-                    pillBg = pillBg,
                     borderCol = borderCol,
                     onClick = onOrbClick
                 )
@@ -509,11 +776,6 @@ fun FloatingPillNavBar(
     }
 }
 
-/**
- * Isolated leaf composable for each tab inside the left dock capsule.
- * Icon + label stay mounted permanently so switching tabs causes ZERO measure/layout
- * passes and ZERO font re-shaping; selection is driven strictly in the GPU layer phase.
- */
 @Composable
 private fun DockTabSlot(
     tab: FloatingNavTab,
@@ -529,7 +791,7 @@ private fun DockTabSlot(
 
     val progressState = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = DockSlideSpring,
+        animationSpec = Motion.indicator,
         label = "dock_tab_progress"
     )
     val tintState = animateColorAsState(
@@ -540,6 +802,7 @@ private fun DockTabSlot(
 
     Box(
         modifier = modifier
+            .pressScale(interaction, pressed = 0.94f)
             .clip(DockPillShape)
             .clickable(
                 interactionSource = interaction,
@@ -557,7 +820,6 @@ private fun DockTabSlot(
                 .padding(horizontal = 4.dp)
                 .graphicsLayer {
                     val p = progressState.value.coerceIn(0f, 1f)
-                    // Shift row right when unselected so the icon rests dead-center in the slot
                     translationX = (1f - p) * ((textWidthPx + gapPx) * 0.5f)
                 }
         ) {
@@ -606,25 +868,25 @@ private fun DockSettingsOrb(
     selected: Boolean,
     primary: Color,
     onPrimary: Color,
-    pillBg: Color,
     borderCol: Color,
     onClick: () -> Unit
 ) {
-    val bgState = animateColorAsState(
-        targetValue = if (selected) primary else pillBg,
-        animationSpec = tween(durationMillis = 140),
-        label = "settings_orb_bg"
-    )
     val tintState = animateColorAsState(
         targetValue = if (selected) onPrimary else DockInactiveInk,
         animationSpec = tween(durationMillis = 140),
         label = "settings_orb_tint"
+    )
+    val gearTurn = animateFloatAsState(
+        targetValue = if (selected) 90f else 0f,
+        animationSpec = Motion.indicator,
+        label = "settings_orb_turn"
     )
     val interaction = remember { MutableInteractionSource() }
 
     Surface(
         modifier = Modifier
             .size(62.dp)
+            .pressScale(interaction, pressed = 0.94f)
             .testTag(tab.testTag),
         shape = CircleShape,
         color = Color.Transparent,
@@ -636,7 +898,6 @@ private fun DockSettingsOrb(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind { drawCircle(color = bgState.value) }
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -649,10 +910,10 @@ private fun DockSettingsOrb(
                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                 contentDescription = tab.label,
                 tint = tintState.value,
-                modifier = Modifier.size(23.dp)
+                modifier = Modifier
+                    .size(23.dp)
+                    .graphicsLayer { rotationZ = gearTurn.value }
             )
         }
     }
 }
-
-

@@ -8,6 +8,7 @@ import org.json.JSONObject
 data class BackupCard(
     val front: String,
     val back: String,
+    val chapter: String = "",
     val colorKey: String = "",
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 20,
@@ -18,13 +19,14 @@ data class BackupCard(
     val easeFactor: Double,
     val intervalDays: Int,
     val repetitions: Int,
-    val dueDate: Long
+    val dueDate: Long,
+    val lastReviewedAt: Long = 0L
 )
 
 data class BackupDeck(
     val name: String,
     val description: String,
-    val subject: String = "General",
+    val subject: String = "",
     val category: String = "",
     val colorKey: String = "mint",
     val lastRevisedAt: Long = 0L,
@@ -44,7 +46,7 @@ data class ImportSummary(
 )
 
 object Transfer {
-    const val CURRENT_SCHEMA_VERSION = 5
+    const val CURRENT_SCHEMA_VERSION = 6
 
     fun serialize(decks: List<DeckEntity>, cards: List<CardEntity>, nowMs: Long = System.currentTimeMillis()): String {
         val cardsByDeck = cards.groupBy { it.deckId }
@@ -69,6 +71,7 @@ object Transfer {
                 val cardObj = JSONObject()
                 cardObj.put("front", card.front)
                 cardObj.put("back", card.back)
+                cardObj.put("chapter", card.chapter)
                 cardObj.put("colorKey", card.colorKey)
                 cardObj.put("reminderEnabled", card.reminderEnabled)
                 cardObj.put("reminderHour", card.reminderHour)
@@ -80,6 +83,7 @@ object Transfer {
                 cardObj.put("intervalDays", card.intervalDays)
                 cardObj.put("repetitions", card.repetitions)
                 cardObj.put("dueDate", card.dueDate)
+                cardObj.put("lastReviewedAt", card.lastReviewedAt)
                 cardsArray.put(cardObj)
             }
             deckObj.put("cards", cardsArray)
@@ -107,6 +111,7 @@ object Transfer {
                     BackupCard(
                         front = cardObj.optString("front"),
                         back = cardObj.optString("back"),
+                        chapter = cardObj.optString("chapter", ""),
                         colorKey = cardObj.optString("colorKey", ""),
                         reminderEnabled = cardObj.optBoolean("reminderEnabled", false),
                         reminderHour = cardObj.optInt("reminderHour", 20),
@@ -117,7 +122,8 @@ object Transfer {
                         easeFactor = cardObj.optDouble("easeFactor", Sm2.DEFAULT_EASE_FACTOR),
                         intervalDays = cardObj.optInt("intervalDays", 0),
                         repetitions = cardObj.optInt("repetitions", 0),
-                        dueDate = cardObj.optLong("dueDate", now)
+                        dueDate = cardObj.optLong("dueDate", now),
+                        lastReviewedAt = cardObj.optLong("lastReviewedAt", 0L)
                     )
                 )
             }
@@ -125,7 +131,7 @@ object Transfer {
                 BackupDeck(
                     name = deckObj.optString("name"),
                     description = deckObj.optString("description", ""),
-                    subject = deckObj.optString("subject", "General"),
+                    subject = deckObj.optString("subject", ""),
                     category = deckObj.optString("category", ""),
                     colorKey = deckObj.optString("colorKey", "mint"),
                     lastRevisedAt = deckObj.optLong("lastRevisedAt", 0L),

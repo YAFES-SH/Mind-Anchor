@@ -12,7 +12,7 @@ data class DeckEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val description: String = "",
-    val subject: String = "General",
+    val subject: String = "",
     val category: String = "",
     val colorKey: String = "cobalt",
     val lastRevisedAt: Long = 0L,
@@ -37,6 +37,7 @@ data class CardEntity(
     val deckId: Long,
     val front: String,
     val back: String,
+    val chapter: String = "",
     val colorKey: String = "",
     val reminderEnabled: Boolean = false,
     val reminderHour: Int = 20,
@@ -47,7 +48,8 @@ data class CardEntity(
     val easeFactor: Double = Sm2.DEFAULT_EASE_FACTOR,
     val intervalDays: Int = 0,
     val repetitions: Int = 0,
-    val dueDate: Long = System.currentTimeMillis()
+    val dueDate: Long = System.currentTimeMillis(),
+    val lastReviewedAt: Long = 0L
 )
 
 @Immutable
@@ -69,6 +71,13 @@ data class DeckWithStats(
     val totalCards: Int,
     val dueCards: Int,
     val masteredCards: Int
+)
+
+@Immutable
+data class DailyQualityCount(
+    val day: String,
+    val quality: Int,
+    val n: Int
 )
 
 @Immutable

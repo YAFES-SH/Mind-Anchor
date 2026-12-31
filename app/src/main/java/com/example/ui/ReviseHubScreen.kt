@@ -54,7 +54,7 @@ fun ReviseHubScreen(
     viewModel: DecksViewModel,
     onStartAllDue: () -> Unit,
     onStartDeckStudy: (Long, Boolean) -> Unit,
-    onOpenDeck: (Long) -> Unit,
+    onOpenDeck: (Long, String, String) -> Unit,
     onGoHome: () -> Unit
 ) {
     val decksOrNull by viewModel.decks.collectAsStateWithLifecycle()
@@ -230,12 +230,15 @@ fun ReviseHubScreen(
                     key = { "due_${it.deck.id}" },
                     contentType = { "deck" }
                 ) { item ->
-                    PearlescentChapterCard(
-                        item = item,
-                        isDark = isDark,
-                        onClick = { onOpenDeck(item.deck.id) },
-                        onStudyClick = { onStartDeckStudy(item.deck.id, false) }
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        PearlescentChapterCard(
+                            item = item,
+                            isDark = isDark,
+                            sharedSource = "revise",
+                            onClick = { onOpenDeck(item.deck.id, "revise", item.deck.colorKey) },
+                            onStudyClick = { onStartDeckStudy(item.deck.id, false) }
+                        )
+                    }
                 }
             }
 
@@ -264,12 +267,15 @@ fun ReviseHubScreen(
                     key = { "stale_${it.deck.id}" },
                     contentType = { "deck" }
                 ) { item ->
-                    PearlescentChapterCard(
-                        item = item,
-                        isDark = isDark,
-                        onClick = { onOpenDeck(item.deck.id) },
-                        onStudyClick = { onStartDeckStudy(item.deck.id, true) }
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        PearlescentChapterCard(
+                            item = item,
+                            isDark = isDark,
+                            sharedSource = "revise",
+                            onClick = { onOpenDeck(item.deck.id, "revise", item.deck.colorKey) },
+                            onStudyClick = { onStartDeckStudy(item.deck.id, true) }
+                        )
+                    }
                 }
             }
         }

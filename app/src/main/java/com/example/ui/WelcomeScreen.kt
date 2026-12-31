@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -352,9 +354,11 @@ private fun WelcomeHeroPage(isDark: Boolean) {
 
         Spacer(modifier = Modifier.height(26.dp))
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             HighlightPill("Smart revision", CardColorTheme.COBALT, isDark)
             HighlightPill("Any subject", CardColorTheme.MINT, isDark)
@@ -375,7 +379,9 @@ private fun HighlightPill(label: String, theme: CardColorTheme, isDark: Boolean)
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-            color = theme.onCardTitle(isDark)
+            color = theme.onCardTitle(isDark),
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

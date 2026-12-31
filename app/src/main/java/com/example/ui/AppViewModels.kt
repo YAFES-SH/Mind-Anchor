@@ -48,7 +48,11 @@ class DecksViewModel(private val repository: RecallRepository) : ViewModel() {
         else {
             val counts = HashMap<Long, Int>()
             for (card in allCards) {
-                if (card.front.contains(q, ignoreCase = true) || card.back.contains(q, ignoreCase = true)) {
+                if (
+                    card.front.contains(q, ignoreCase = true) ||
+                    card.back.contains(q, ignoreCase = true) ||
+                    card.chapter.contains(q, ignoreCase = true)
+                ) {
                     counts[card.deckId] = (counts[card.deckId] ?: 0) + 1
                 }
             }
@@ -70,7 +74,7 @@ class DecksViewModel(private val repository: RecallRepository) : ViewModel() {
     fun createDeck(
         name: String,
         description: String = "",
-        subject: String = "General",
+        subject: String = "",
         category: String = "",
         colorKey: String = "mint",
         onCreated: (Long) -> Unit = {}
@@ -116,6 +120,42 @@ class DeckDetailViewModel(
         }
     }
 
+    fun deleteCard(context: Context, card: CardEntity) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            ReminderScheduler.cancelCardReminder(appContext, card.id)
+            repository.deleteCard(card.id)
+        }
+    }
+
+    fun restoreCard(context: Context, card: CardEntity) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            repository.restoreCard(card)
+            if (card.reminderEnabled) {
+                ReminderScheduler.scheduleCardReminder(
+                    appContext,
+                    card.id,
+                    card.reminderHour,
+                    card.reminderMinute,
+                    card.reminderDateMillis,
+                    card.reminderRepeatDaily
+                )
+            }
+        }
+    }
+
+    fun bulkImportCards(
+        pairs: List<Pair<String, String>>,
+        chapter: String = "",
+        onImported: (Int) -> Unit = {}
+    ) {
+        if (pairs.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.bulkCreateCards(deckId, pairs, chapter)
+            onImported(count)
+        }
+    }
 }
 
 class CardEditViewModel(
@@ -127,6 +167,9 @@ class CardEditViewModel(
         private set
 
     var back by mutableStateOf("")
+        private set
+
+    var chapter by mutableStateOf("")
         private set
 
     private val _colorKey = MutableStateFlow("cobalt")
@@ -158,6 +201,7 @@ class CardEditViewModel(
                 if (existing != null) {
                     front = existing.front
                     back = existing.back
+                    chapter = existing.chapter
                     _colorKey.value = existing.colorKey.ifBlank { deckColor }
                     _reminderEnabled.value = existing.reminderEnabled
                     _reminderHour.value = existing.reminderHour
@@ -180,6 +224,10 @@ class CardEditViewModel(
 
     fun updateBack(value: String) {
         back = value
+    }
+
+    fun updateChapter(value: String) {
+        chapter = value
     }
 
     fun updateColorKey(value: String) {
@@ -215,6 +263,7 @@ class CardEditViewModel(
                 cardId = cardId,
                 front = front,
                 back = back,
+                chapter = chapter,
                 colorKey = _colorKey.value,
                 reminderEnabled = enabled,
                 reminderHour = hour,
@@ -330,36 +379,44 @@ class StudyViewModel(
         }
     }
 
+    private var grading = false
+
     fun gradeCurrent(grade: ReviewGrade) {
+        if (grading) return
         val current = _state.value.currentCard ?: return
         val isAgain = grade == ReviewGrade.AGAIN
+        grading = true
 
         viewModelScope.launch {
-            val (updatedCard, shouldRequeue) = withContext(Dispatchers.IO) {
-                repository.recordReview(current, grade)
-            }
-            _state.update { currentState ->
-                if (currentState.currentCard?.id != current.id) return@update currentState
-                val remaining = buildList(currentState.queue.size) {
-                    for (i in 1 until currentState.queue.size) {
-                        add(currentState.queue[i])
-                    }
-                    if (shouldRequeue) {
-                        add(updatedCard)
-                    }
+            try {
+                val (updatedCard, shouldRequeue) = withContext(Dispatchers.IO) {
+                    repository.recordReview(current, grade)
                 }
-                currentState.copy(
-                    queue = remaining,
-                    completedCount = if (shouldRequeue) currentState.completedCount else currentState.completedCount + 1,
-                    isAnswerRevealed = false,
-                    againCount = currentState.againCount + if (grade == ReviewGrade.AGAIN) 1 else 0,
-                    hardCount = currentState.hardCount + if (grade == ReviewGrade.HARD) 1 else 0,
-                    goodCount = currentState.goodCount + if (grade == ReviewGrade.GOOD) 1 else 0,
-                    easyCount = currentState.easyCount + if (grade == ReviewGrade.EASY) 1 else 0,
-                    showRequeuedBanner = isAgain,
-                    requeuedToastNonce = if (isAgain) currentState.requeuedToastNonce + 1 else currentState.requeuedToastNonce,
-                    sessionFinished = remaining.isEmpty()
-                )
+                _state.update { currentState ->
+                    if (currentState.currentCard?.id != current.id) return@update currentState
+                    val remaining = buildList(currentState.queue.size) {
+                        for (i in 1 until currentState.queue.size) {
+                            add(currentState.queue[i])
+                        }
+                        if (shouldRequeue) {
+                            add(updatedCard)
+                        }
+                    }
+                    currentState.copy(
+                        queue = remaining,
+                        completedCount = if (shouldRequeue) currentState.completedCount else currentState.completedCount + 1,
+                        isAnswerRevealed = false,
+                        againCount = currentState.againCount + if (grade == ReviewGrade.AGAIN) 1 else 0,
+                        hardCount = currentState.hardCount + if (grade == ReviewGrade.HARD) 1 else 0,
+                        goodCount = currentState.goodCount + if (grade == ReviewGrade.GOOD) 1 else 0,
+                        easyCount = currentState.easyCount + if (grade == ReviewGrade.EASY) 1 else 0,
+                        showRequeuedBanner = isAgain,
+                        requeuedToastNonce = if (isAgain) currentState.requeuedToastNonce + 1 else currentState.requeuedToastNonce,
+                        sessionFinished = remaining.isEmpty()
+                    )
+                }
+            } finally {
+                grading = false
             }
         }
     }

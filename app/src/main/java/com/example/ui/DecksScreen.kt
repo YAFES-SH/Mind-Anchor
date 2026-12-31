@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,8 +72,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppPreferences
@@ -83,8 +88,12 @@ import com.example.ui.components.PearlescentSquircleBadge
 import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.subjectIcon
 import com.example.ui.theme.CardColorTheme
+import com.example.ui.theme.LocalAnimatedVisibilityScope
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalSharedTransitionScope
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.resolveCardPalette
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -99,7 +108,7 @@ private data class IndexedDeckItem(
     val searchableText: String
 )
 
-private fun buildRestartGreeting(userName: String, launchCycle: Int): String {
+private fun buildRestartGreetingLines(userName: String, launchCycle: Int): Pair<String, String> {
     val cleanName = userName.trim().substringBefore(" ")
     val hour = Calendar.getInstance(TimeZone.getDefault()).get(Calendar.HOUR_OF_DAY)
     val timeGreeting = when (hour) {
@@ -108,12 +117,12 @@ private fun buildRestartGreeting(userName: String, launchCycle: Int): String {
         in 17..20 -> "Good evening"
         else -> "Good night"
     }
-    val templates = listOf("Hello", timeGreeting, "Hi!")
+    val templates = listOf("Hello", timeGreeting, "Hi")
     val chosen = templates[kotlin.math.abs(launchCycle) % templates.size]
-    return when {
-        cleanName.isBlank() -> chosen
-        chosen.endsWith("!") -> "$chosen $cleanName"
-        else -> "$chosen, $cleanName"
+    return if (cleanName.isBlank()) {
+        chosen to ""
+    } else {
+        "$chosen," to cleanName
     }
 }
 
@@ -122,7 +131,7 @@ fun DecksScreen(
     viewModel: DecksViewModel,
     prefState: AppPreferences,
     launchCycle: Int,
-    onOpenDeck: (Long) -> Unit,
+    onOpenDeck: (Long, String, String) -> Unit,
     onQuickStudy: (Long, Boolean) -> Unit,
     onStartAllDue: () -> Unit,
     onOpenProfileSettings: () -> Unit,
@@ -147,12 +156,12 @@ fun DecksScreen(
                 item.deck.name,
                 item.deck.description
             )
-            val cleanSubject = item.deck.subject.trim()
-            val eyebrow = if (cleanSubject.isNotBlank() && !cleanSubject.equals(resolvedCategory, ignoreCase = true)) {
-                "${resolvedCategory.uppercase()} • ${cleanSubject.uppercase()}"
-            } else {
-                resolvedCategory.uppercase()
-            }
+            val eyebrow = DeckCategories.formatEyebrow(
+                category = item.deck.category,
+                subject = item.deck.subject,
+                deckName = item.deck.name,
+                description = item.deck.description
+            )
             val searchable = buildString {
                 append(item.deck.name)
                 append('\n')
@@ -197,8 +206,8 @@ fun DecksScreen(
         decks.count { it.totalCards > 0 && (it.deck.lastRevisedAt == 0L || now - it.deck.lastRevisedAt > threeDaysMs) }
     }
 
-    val greetingText = remember(prefState.userName, launchCycle) {
-        buildRestartGreeting(prefState.userName, launchCycle)
+    val (greetingLabel, greetingName) = remember(prefState.userName, launchCycle) {
+        buildRestartGreetingLines(prefState.userName, launchCycle)
     }
 
     Scaffold(
@@ -232,7 +241,7 @@ fun DecksScreen(
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 184.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Clean open top bar — NOT a card
+                // Clean open top bar — stacked greeting never clips user name on narrow phones
                 item(key = "header") {
                     Row(
                         modifier = Modifier
@@ -253,14 +262,30 @@ fun DecksScreen(
                                 onClick = onOpenProfileSettings,
                                 modifier = Modifier.testTag("home_avatar_button")
                             )
-                            Column {
-                                Text(
-                                    text = greetingText,
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (greetingName.isNotBlank()) {
+                                    Text(
+                                        text = greetingLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = greetingName,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Text(
+                                        text = greetingLabel,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
                                     text = prefState.userRole.ifBlank { "Student" },
                                     style = MaterialTheme.typography.bodySmall,
@@ -459,18 +484,21 @@ fun DecksScreen(
                         contentType = { "deck" }
                     ) { entry ->
                         val item = entry.item
-                        PearlescentChapterCard(
-                            item = item,
-                            isDark = isDark,
-                            matchedCardCount = matchingCardCountsByDeck[item.deck.id] ?: 0,
-                            precomputedCategory = entry.resolvedCategory,
-                            precomputedEyebrow = entry.eyebrowText,
-                            onClick = { onOpenDeck(item.deck.id) },
-                            onStudyClick = {
-                                val cram = item.dueCards == 0 && item.totalCards > 0
-                                onQuickStudy(item.deck.id, cram)
-                            }
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            PearlescentChapterCard(
+                                item = item,
+                                isDark = isDark,
+                                sharedSource = "home",
+                                matchedCardCount = matchingCardCountsByDeck[item.deck.id] ?: 0,
+                                precomputedCategory = entry.resolvedCategory,
+                                precomputedEyebrow = entry.eyebrowText,
+                                onClick = { onOpenDeck(item.deck.id, "home", item.deck.colorKey) },
+                                onStudyClick = {
+                                    val cram = item.dueCards == 0 && item.totalCards > 0
+                                    onQuickStudy(item.deck.id, cram)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -484,7 +512,7 @@ fun DecksScreen(
             initialName = "",
             initialDescription = "",
             initialSubject = "",
-            initialCategory = if (selectedCategory != "All") selectedCategory else "",
+            initialCategory = "",
             initialColorKey = CardColorTheme.entries[decks.size % CardColorTheme.entries.size].key,
             onDismiss = { showCreateDialog = false },
             onConfirm = { name, desc, subject, category, colorKey ->
@@ -503,7 +531,6 @@ fun CompactSearchBar(
     placeholder: String,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalIsDarkTheme.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -613,8 +640,17 @@ private fun QuickStartGuideStrip(
                     )
                 }
             }
+            val guideText = remember {
+                buildAnnotatedString {
+                    append("Tap ")
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("+") }
+                    append(" to add a book deck, add Q&A cards by chapter with optional reminders, then tap ")
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Revise") }
+                    append(".")
+                }
+            }
             Text(
-                text = "Tap + to add a book or course, pick or auto-detect its category, add Q&A cards with optional reminders, then tap Revise.",
+                text = guideText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -626,17 +662,19 @@ private fun QuickStartGuideStrip(
  * Rich flat diagonal-gradient deck card (deep bottom-left -> glowing top-right)
  * with crisp white ink and frosted glass chips in both Light & Dark themes.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun PearlescentChapterCard(
     item: DeckWithStats,
     isDark: Boolean,
+    sharedSource: String = "home",
     matchedCardCount: Int = 0,
     precomputedCategory: String? = null,
     precomputedEyebrow: String? = null,
     onClick: () -> Unit,
     onStudyClick: () -> Unit
 ) {
-    val palette = remember(item.deck.colorKey) { CardColorTheme.fromKey(item.deck.colorKey) }
+    val palette = remember(item.deck.colorKey) { resolveCardPalette(item.deck.colorKey) }
     val onCardAccent = palette.onCardAccent(isDark)
     val titleInk = palette.onCardTitle(isDark)
     val subtitleInk = palette.onCardSubtitle(isDark)
@@ -651,13 +689,13 @@ fun PearlescentChapterCard(
             item.deck.description
         )
     }
-    val eyebrowText = precomputedEyebrow ?: remember(resolvedCategory, item.deck.subject) {
-        val cleanSubject = item.deck.subject.trim()
-        if (cleanSubject.isNotBlank() && !cleanSubject.equals(resolvedCategory, ignoreCase = true)) {
-            "${resolvedCategory.uppercase()} • ${cleanSubject.uppercase()}"
-        } else {
-            resolvedCategory.uppercase()
-        }
+    val eyebrowText = precomputedEyebrow ?: remember(item.deck.category, item.deck.subject, item.deck.name, item.deck.description) {
+        DeckCategories.formatEyebrow(
+            category = item.deck.category,
+            subject = item.deck.subject,
+            deckName = item.deck.name,
+            description = item.deck.description
+        )
     }
     val masteryFraction = if (item.totalCards > 0) {
         item.masteredCards.toFloat() / item.totalCards.toFloat()
@@ -668,10 +706,23 @@ fun PearlescentChapterCard(
 
     val cardInteractionSource = remember { MutableInteractionSource() }
     val playInteractionSource = remember { MutableInteractionSource() }
+    val sharedScope = LocalSharedTransitionScope.current
+    val visibilityScope = LocalAnimatedVisibilityScope.current
+    val sharedModifier = if (sharedScope != null && visibilityScope != null) {
+        with(sharedScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "deck-$sharedSource-${item.deck.id}"),
+                animatedVisibilityScope = visibilityScope,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+            )
+        }
+    } else Modifier
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .then(sharedModifier)
+            .pressScale(cardInteractionSource)
             .clip(DeckCardShape)
             .background(brush = palette.cardBrush(isDark))
             .border(
@@ -701,7 +752,7 @@ fun PearlescentChapterCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 PearlescentSquircleBadge(
-                    colorTheme = palette,
+                    palette = palette,
                     icon = subjectIcon(item.deck.subject.ifBlank { resolvedCategory }),
                     size = 48.dp
                 )
@@ -852,6 +903,7 @@ fun PearlescentChapterCard(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 18.dp, end = 16.dp)
+                    .pressScale(playInteractionSource, pressed = 0.90f)
                     .minimumInteractiveComponentSize()
                     .size(44.dp)
                     .clip(CircleShape)
@@ -933,7 +985,7 @@ fun DeckEditorDialog(
     title: String,
     confirmLabel: String,
     initialName: String,
-    initialDescription: String,
+    initialDescription: String = "",
     initialSubject: String = "",
     initialCategory: String = "",
     initialColorKey: String = "mint",
@@ -941,14 +993,9 @@ fun DeckEditorDialog(
     onConfirm: (name: String, description: String, subject: String, category: String, colorKey: String) -> Unit
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
-    var description by remember(initialDescription) { mutableStateOf(initialDescription) }
-    var subject by remember(initialSubject) { mutableStateOf(initialSubject) }
-    var explicitCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     var colorKey by remember(initialColorKey) { mutableStateOf(initialColorKey) }
-
-    val autoCategory by remember(subject, name, description) {
-        derivedStateOf { DeckCategories.inferCategory(subject, name, description) }
-    }
+    val trimmedName = name.trim()
+    val canConfirm = trimmedName.isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -957,12 +1004,12 @@ fun DeckEditorDialog(
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Book or deck title") },
+                    label = { Text("Book title") },
                     placeholder = { Text("e.g., Biology Textbook") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -970,92 +1017,6 @@ fun DeckEditorDialog(
                         .fillMaxWidth()
                         .testTag("deck_name_input")
                 )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Chapter") },
-                    placeholder = { Text("e.g., Chapter 4 — Cell Division") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("deck_description_input")
-                )
-                OutlinedTextField(
-                    value = subject,
-                    onValueChange = { subject = it },
-                    label = { Text("Subject (optional)") },
-                    placeholder = { Text("Type your subject...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("deck_subject_input")
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Category",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        Text(
-                            text = if (explicitCategory.isBlank()) "Auto-detected: $autoCategory" else "Tap again for Auto",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DeckCategories.DEFAULT_CATEGORIES.forEach { cat ->
-                            val selected = explicitCategory.equals(cat, ignoreCase = true)
-                            val isAutoMatch = explicitCategory.isBlank() && autoCategory.equals(cat, ignoreCase = true)
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = when {
-                                    selected -> MaterialTheme.colorScheme.primary
-                                    isAutoMatch -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    when {
-                                        selected -> MaterialTheme.colorScheme.primary
-                                        isAutoMatch -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                        else -> MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable(role = Role.RadioButton) {
-                                        explicitCategory = if (selected) "" else cat
-                                    }
-                                    .testTag("deck_category_chip_$cat")
-                            ) {
-                                Text(
-                                    text = cat,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected || isAutoMatch) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = when {
-                                        selected -> MaterialTheme.colorScheme.onPrimary
-                                        isAutoMatch -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                                )
-                            }
-                        }
-                    }
-                }
                 Text(
                     text = "Card color shade",
                     style = MaterialTheme.typography.labelLarge
@@ -1070,14 +1031,14 @@ fun DeckEditorDialog(
             Button(
                 onClick = {
                     val resolvedCategory = DeckCategories.resolveCategory(
-                        explicitCategory = explicitCategory,
-                        subject = subject,
-                        deckName = name,
-                        description = description
+                        explicitCategory = initialCategory,
+                        subject = initialSubject,
+                        deckName = trimmedName,
+                        description = initialDescription
                     )
-                    onConfirm(name.trim(), description.trim(), subject.trim(), resolvedCategory, colorKey)
+                    onConfirm(trimmedName, initialDescription.trim(), initialSubject.trim(), resolvedCategory, colorKey)
                 },
-                enabled = name.isNotBlank(),
+                enabled = canConfirm,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.testTag("deck_dialog_confirm_button")
             ) {

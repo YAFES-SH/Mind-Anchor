@@ -58,87 +58,13 @@ class RecallRepository(
         return combine(
             deckDao.observeAll(),
             cardDao.observeAll(),
-            reviewLogDao.observeAll()
-        ) { decks, cards, logs ->
-            val nowMs = System.currentTimeMillis()
-            val cal = Calendar.getInstance()
-            val startOfToday = startOfDayMillis(nowMs, cal)
-            val endOfToday = startOfToday + Sm2.MILLIS_PER_DAY
-            val shortWeekdays = DateFormatSymbols.getInstance(Locale.getDefault()).shortWeekdays
-
-            // Single linear pass over cards
-            var dueNow = 0
-            var masteredCards = 0
-            var easeSum = 0.0
-            for (card in cards) {
-                if (card.dueDate <= nowMs) dueNow++
-                if (card.repetitions >= 3 && card.intervalDays >= 14) masteredCards++
-                easeSum += card.easeFactor
-            }
-            val avgEase = if (cards.isEmpty()) Sm2.DEFAULT_EASE_FACTOR else easeSum / cards.size
-
-            // Single linear pass over review logs
-            var reviewsToday = 0
-            var again = 0
-            var hard = 0
-            var good = 0
-            var easy = 0
-            val countsByDay = HashMap<Long, Int>(64)
-            for (log in logs) {
-                val ts = log.reviewedAt
-                if (ts in startOfToday until endOfToday) reviewsToday++
-                val dayStart = startOfDayMillis(ts, cal)
-                countsByDay[dayStart] = (countsByDay[dayStart] ?: 0) + 1
-                when {
-                    log.quality < 3 -> again++
-                    log.quality == ReviewGrade.HARD.quality -> hard++
-                    log.quality == ReviewGrade.GOOD.quality -> good++
-                    log.quality == ReviewGrade.EASY.quality -> easy++
-                }
-            }
-
-            fun buildRange(daysCount: Int, useShortName: Boolean): List<DailyReviewCount> {
-                val result = ArrayList<DailyReviewCount>(daysCount)
-                for (offset in daysCount - 1 downTo 0) {
-                    val dayStart = addDays(startOfToday, -offset, cal)
-                    cal.timeInMillis = dayStart
-                    val label = if (useShortName) {
-                        shortWeekdays[cal.get(Calendar.DAY_OF_WEEK)].take(3)
-                    } else {
-                        "${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1}"
-                    }
-                    result.add(
-                        DailyReviewCount(
-                            dayLabel = label,
-                            dayStartMs = dayStart,
-                            count = countsByDay[dayStart] ?: 0
-                        )
-                    )
-                }
-                return result
-            }
-
-            val (currentStreak, longestStreak) = computeStreaks(countsByDay.keys, startOfToday, cal)
-
-            StatsSnapshot(
+            reviewLogDao.observeDailyCounts()
+        ) { decks, cards, dailyCounts ->
+            computeStatsFromDailyCounts(
                 totalDecks = decks.size,
-                totalCards = cards.size,
-                dueNow = dueNow,
-                masteredCards = masteredCards,
-                reviewsToday = reviewsToday,
-                totalReviews = logs.size,
-                currentStreakDays = currentStreak,
-                longestStreakDays = longestStreak,
-                averageEaseFactor = avgEase,
-                lastSevenDays = buildRange(7, useShortName = true),
-                lastFourteenDays = buildRange(14, useShortName = false),
-                lastThirtyDays = buildRange(30, useShortName = false),
-                gradeBreakdown = GradeBreakdown(
-                    again = again,
-                    hard = hard,
-                    good = good,
-                    easy = easy
-                )
+                cards = cards,
+                dailyCounts = dailyCounts,
+                nowMs = System.currentTimeMillis()
             )
         }
             .distinctUntilChanged()
@@ -181,13 +107,13 @@ class RecallRepository(
     suspend fun createDeck(
         name: String,
         description: String = "",
-        subject: String = "General",
+        subject: String = "",
         category: String = "",
         colorKey: String = "mint"
     ): Long {
         val cleanName = name.trim()
         val cleanDesc = description.trim()
-        val cleanSubject = subject.trim().ifBlank { "General" }
+        val cleanSubject = subject.trim().takeUnless { it.equals("General", ignoreCase = true) }.orEmpty()
         val resolvedCategory = DeckCategories.resolveCategory(category, cleanSubject, cleanName, cleanDesc)
         return deckDao.insert(
             DeckEntity(
@@ -211,7 +137,7 @@ class RecallRepository(
     ) {
         val cleanName = newName.trim()
         val cleanDesc = newDescription.trim()
-        val cleanSubject = newSubject.trim().ifBlank { "General" }
+        val cleanSubject = newSubject.trim().takeUnless { it.equals("General", ignoreCase = true) }.orEmpty()
         val resolvedCategory = DeckCategories.resolveCategory(newCategory, cleanSubject, cleanName, cleanDesc)
         deckDao.update(
             deck.copy(
@@ -235,6 +161,7 @@ class RecallRepository(
         cardId: Long?,
         front: String,
         back: String,
+        chapter: String = "",
         colorKey: String = "",
         reminderEnabled: Boolean = false,
         reminderHour: Int = 20,
@@ -245,6 +172,7 @@ class RecallRepository(
         val now = System.currentTimeMillis()
         val trimmedFront = front.trim()
         val trimmedBack = back.trim()
+        val trimmedChapter = chapter.trim()
         val h = reminderHour.coerceIn(0, 23)
         val m = reminderMinute.coerceIn(0, 59)
         return if (cardId == null || cardId <= 0L) {
@@ -253,6 +181,7 @@ class RecallRepository(
                     deckId = deckId,
                     front = trimmedFront,
                     back = trimmedBack,
+                    chapter = trimmedChapter,
                     colorKey = colorKey,
                     reminderEnabled = reminderEnabled,
                     reminderHour = h,
@@ -270,6 +199,7 @@ class RecallRepository(
                     existing.copy(
                         front = trimmedFront,
                         back = trimmedBack,
+                        chapter = trimmedChapter,
                         colorKey = colorKey,
                         reminderEnabled = reminderEnabled,
                         reminderHour = h,
@@ -285,6 +215,7 @@ class RecallRepository(
                         deckId = deckId,
                         front = trimmedFront,
                         back = trimmedBack,
+                        chapter = trimmedChapter,
                         colorKey = colorKey,
                         reminderEnabled = reminderEnabled,
                         reminderHour = h,
@@ -297,6 +228,32 @@ class RecallRepository(
                 )
             }
         }
+    }
+
+    suspend fun bulkCreateCards(
+        deckId: Long,
+        pairs: List<Pair<String, String>>,
+        chapter: String = ""
+    ): Int {
+        if (pairs.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        val cleanChapter = chapter.trim()
+        val entities = pairs.mapIndexed { idx, (front, back) ->
+            CardEntity(
+                deckId = deckId,
+                front = front.trim(),
+                back = back.trim(),
+                chapter = cleanChapter,
+                createdAt = now + idx,
+                dueDate = now
+            )
+        }
+        cardDao.insertAll(entities)
+        return entities.size
+    }
+
+    suspend fun restoreCard(card: CardEntity) {
+        cardDao.insert(card)
     }
 
     suspend fun applyReminderToDeck(
@@ -331,7 +288,8 @@ class RecallRepository(
     }
 
     suspend fun recordReview(card: CardEntity, grade: ReviewGrade, nowMs: Long = System.currentTimeMillis()): Pair<CardEntity, Boolean> {
-        val (updated, shouldRequeue) = Sm2.applyToCard(card, grade, nowMs)
+        val (sm2Updated, shouldRequeue) = Sm2.applyToCard(card, grade, nowMs)
+        val updated = sm2Updated.copy(lastReviewedAt = nowMs)
         db.withTransaction {
             cardDao.update(updated)
             deckDao.updateLastRevised(card.deckId, nowMs)
@@ -361,7 +319,7 @@ class RecallRepository(
             val key = backupDeck.name.trim().lowercase(Locale.ROOT)
             if (key.isEmpty()) continue
             val targetDeckId = existingDecks[key]?.id ?: run {
-                val subj = backupDeck.subject.ifBlank { "General" }
+                val subj = backupDeck.subject.trim().takeUnless { it.equals("General", ignoreCase = true) }.orEmpty()
                 val cat = DeckCategories.resolveCategory(backupDeck.category, subj, backupDeck.name, backupDeck.description)
                 val created = DeckEntity(
                     name = backupDeck.name.trim(),
@@ -391,6 +349,7 @@ class RecallRepository(
                             deckId = targetDeckId,
                             front = front,
                             back = back,
+                            chapter = c.chapter.trim(),
                             colorKey = c.colorKey,
                             reminderEnabled = c.reminderEnabled,
                             reminderHour = c.reminderHour,
@@ -401,7 +360,8 @@ class RecallRepository(
                             easeFactor = c.easeFactor.coerceAtLeast(Sm2.MIN_EASE_FACTOR),
                             intervalDays = c.intervalDays.coerceAtLeast(0),
                             repetitions = c.repetitions.coerceAtLeast(0),
-                            dueDate = c.dueDate
+                            dueDate = c.dueDate,
+                            lastReviewedAt = c.lastReviewedAt
                         )
                     )
                 }
@@ -417,52 +377,157 @@ class RecallRepository(
     private fun cardSignature(front: String, back: String): String {
         return "${front.trim().lowercase(Locale.ROOT)}\u0000${back.trim().lowercase(Locale.ROOT)}"
     }
+}
 
-    private fun startOfDayMillis(timeMs: Long, cal: Calendar): Long {
-        cal.timeInMillis = timeMs
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        return cal.timeInMillis
+internal fun computeStatsFromDailyCounts(
+    totalDecks: Int,
+    cards: List<CardEntity>,
+    dailyCounts: List<DailyQualityCount>,
+    nowMs: Long
+): StatsSnapshot {
+    val cal = Calendar.getInstance()
+    val startOfToday = startOfDayMillis(nowMs, cal)
+    val shortWeekdays = DateFormatSymbols.getInstance(Locale.getDefault()).shortWeekdays
+
+    var dueNow = 0
+    var masteredCards = 0
+    var easeSum = 0.0
+    for (card in cards) {
+        if (card.dueDate <= nowMs) dueNow++
+        if (card.repetitions >= 3 && card.intervalDays >= 14) masteredCards++
+        easeSum += card.easeFactor
+    }
+    val avgEase = if (cards.isEmpty()) Sm2.DEFAULT_EASE_FACTOR else easeSum / cards.size
+
+    var reviewsToday = 0
+    var totalReviews = 0
+    var again = 0
+    var hard = 0
+    var good = 0
+    var easy = 0
+    val countsByDay = HashMap<Long, Int>(64)
+
+    for (row in dailyCounts) {
+        val count = row.n
+        if (count <= 0) continue
+        totalReviews += count
+        val dayStart = parseIsoDateStartMillis(row.day, cal)
+        if (dayStart != null) {
+            countsByDay[dayStart] = (countsByDay[dayStart] ?: 0) + count
+            if (dayStart == startOfToday) reviewsToday += count
+        }
+        when {
+            row.quality < 3 -> again += count
+            row.quality == ReviewGrade.HARD.quality -> hard += count
+            row.quality == ReviewGrade.GOOD.quality -> good += count
+            row.quality == ReviewGrade.EASY.quality -> easy += count
+        }
     }
 
-    private fun addDays(dayStartMs: Long, days: Int, cal: Calendar): Long {
-        cal.timeInMillis = dayStartMs
-        cal.add(Calendar.DAY_OF_YEAR, days)
-        return cal.timeInMillis
-    }
-
-    private fun computeStreaks(dayStarts: Set<Long>, todayStartMs: Long, cal: Calendar): Pair<Int, Int> {
-        if (dayStarts.isEmpty()) return 0 to 0
-
-        val sorted = dayStarts.toLongArray()
-        sorted.sort()
-        var longest = 1
-        var run = 1
-        for (i in 1 until sorted.size) {
-            val expectedNext = addDays(sorted[i - 1], 1, cal)
-            if (sorted[i] == expectedNext) {
-                run += 1
-                if (run > longest) longest = run
+    fun buildRange(daysCount: Int, useShortName: Boolean): List<DailyReviewCount> {
+        val result = ArrayList<DailyReviewCount>(daysCount)
+        for (offset in daysCount - 1 downTo 0) {
+            val dayStart = addDays(startOfToday, -offset, cal)
+            cal.timeInMillis = dayStart
+            val label = if (useShortName) {
+                shortWeekdays[cal.get(Calendar.DAY_OF_WEEK)].take(3)
             } else {
-                run = 1
+                "${cal.get(Calendar.DAY_OF_MONTH)}/${cal.get(Calendar.MONTH) + 1}"
             }
+            result.add(
+                DailyReviewCount(
+                    dayLabel = label,
+                    dayStartMs = dayStart,
+                    count = countsByDay[dayStart] ?: 0
+                )
+            )
         }
-
-        val yesterdayStartMs = addDays(todayStartMs, -1, cal)
-        var anchor = when {
-            todayStartMs in dayStarts -> todayStartMs
-            yesterdayStartMs in dayStarts -> yesterdayStartMs
-            else -> return 0 to longest
-        }
-        var current = 0
-        while (anchor in dayStarts) {
-            current += 1
-            anchor = addDays(anchor, -1, cal)
-        }
-        return current to longest
+        return result
     }
+
+    val (currentStreak, longestStreak) = computeStreaks(countsByDay.keys, startOfToday, cal)
+
+    return StatsSnapshot(
+        totalDecks = totalDecks,
+        totalCards = cards.size,
+        dueNow = dueNow,
+        masteredCards = masteredCards,
+        reviewsToday = reviewsToday,
+        totalReviews = totalReviews,
+        currentStreakDays = currentStreak,
+        longestStreakDays = longestStreak,
+        averageEaseFactor = avgEase,
+        lastSevenDays = buildRange(7, useShortName = true),
+        lastFourteenDays = buildRange(14, useShortName = false),
+        lastThirtyDays = buildRange(30, useShortName = false),
+        gradeBreakdown = GradeBreakdown(
+            again = again,
+            hard = hard,
+            good = good,
+            easy = easy
+        )
+    )
+}
+
+private fun parseIsoDateStartMillis(isoDay: String, cal: Calendar): Long? {
+    if (isoDay.length < 10) return null
+    val year = isoDay.substring(0, 4).toIntOrNull() ?: return null
+    val month = isoDay.substring(5, 7).toIntOrNull() ?: return null
+    val day = isoDay.substring(8, 10).toIntOrNull() ?: return null
+    cal.set(Calendar.YEAR, year)
+    cal.set(Calendar.MONTH, month - 1)
+    cal.set(Calendar.DAY_OF_MONTH, day)
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
+private fun startOfDayMillis(timeMs: Long, cal: Calendar): Long {
+    cal.timeInMillis = timeMs
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
+private fun addDays(dayStartMs: Long, days: Int, cal: Calendar): Long {
+    cal.timeInMillis = dayStartMs
+    cal.add(Calendar.DAY_OF_YEAR, days)
+    return cal.timeInMillis
+}
+
+private fun computeStreaks(dayStarts: Set<Long>, todayStartMs: Long, cal: Calendar): Pair<Int, Int> {
+    if (dayStarts.isEmpty()) return 0 to 0
+
+    val sorted = dayStarts.toLongArray()
+    sorted.sort()
+    var longest = 1
+    var run = 1
+    for (i in 1 until sorted.size) {
+        val expectedNext = addDays(sorted[i - 1], 1, cal)
+        if (sorted[i] == expectedNext) {
+            run += 1
+            if (run > longest) longest = run
+        } else {
+            run = 1
+        }
+    }
+
+    val yesterdayStartMs = addDays(todayStartMs, -1, cal)
+    var anchor = when {
+        todayStartMs in dayStarts -> todayStartMs
+        yesterdayStartMs in dayStarts -> yesterdayStartMs
+        else -> return 0 to longest
+    }
+    var current = 0
+    while (anchor in dayStarts) {
+        current += 1
+        anchor = addDays(anchor, -1, cal)
+    }
+    return current to longest
 }
 
 fun formatRelativeRevision(lastRevisedAt: Long, nowMs: Long = System.currentTimeMillis()): String {
@@ -479,4 +544,39 @@ fun formatRelativeRevision(lastRevisedAt: Long, nowMs: Long = System.currentTime
         days < 30 -> "Revised ${days}d ago"
         else -> "Revised ${days / 30}mo ago"
     }
+}
+
+fun formatCardRevisionBadge(
+    lastReviewedAt: Long,
+    repetitions: Int,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    if (lastReviewedAt <= 0L) {
+        return if (repetitions > 0) "Revised" else "New"
+    }
+    val diffMs = (nowMs - lastReviewedAt).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = mins / 60L
+    val days = hours / 24L
+    return when {
+        mins < 2 -> "Just now"
+        mins < 60 -> "${mins}m ago"
+        hours < 24 -> "${hours}h ago"
+        days == 1L -> "Yesterday"
+        days < 30 -> "${days}d ago"
+        else -> "${days / 30}mo ago"
+    }
+}
+
+fun parseBulkCardLines(rawText: String): List<Pair<String, String>> {
+    return rawText
+        .lineSequence()
+        .mapNotNull { line ->
+            val sep = line.indexOf('|')
+            if (sep < 0) return@mapNotNull null
+            val front = line.substring(0, sep).trim()
+            val back = line.substring(sep + 1).trim()
+            if (front.isEmpty() || back.isEmpty()) null else front to back
+        }
+        .toList()
 }

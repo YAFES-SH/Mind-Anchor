@@ -8,7 +8,6 @@ import java.util.Locale
  */
 object DeckCategories {
     val DEFAULT_CATEGORIES = listOf(
-        "General",
         "Science",
         "Commerce",
         "Arts",
@@ -105,6 +104,33 @@ object DeckCategories {
         description: String
     ): String {
         val clean = explicitCategory.trim()
-        return if (clean.isNotBlank()) clean else inferCategory(subject, deckName, description)
+        return if (clean.isNotBlank() && !clean.equals("General", ignoreCase = true)) {
+            clean
+        } else {
+            inferCategory(subject, deckName, description)
+        }
+    }
+
+    /**
+     * Formats the uppercase eyebrow displayed on deck cards.
+     * Ensures "Other" is shown cleanly as "OTHER" instead of "OTHER • GENERAL".
+     */
+    fun formatEyebrow(
+        category: String,
+        subject: String,
+        deckName: String,
+        description: String
+    ): String {
+        val resolvedCategory = resolveCategory(category, subject, deckName, description)
+        val cleanSubject = subject.trim().takeUnless { it.equals("General", ignoreCase = true) }.orEmpty()
+        return if (
+            cleanSubject.isNotBlank() &&
+            !resolvedCategory.equals("Other", ignoreCase = true) &&
+            !cleanSubject.equals(resolvedCategory, ignoreCase = true)
+        ) {
+            "${resolvedCategory.uppercase(Locale.ROOT)} • ${cleanSubject.uppercase(Locale.ROOT)}"
+        } else {
+            resolvedCategory.uppercase(Locale.ROOT)
+        }
     }
 }

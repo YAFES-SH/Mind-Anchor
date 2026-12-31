@@ -1,9 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,9 +46,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -56,9 +64,11 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,29 +78,43 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.CardEntity
 import com.example.data.DeckCategories
 import com.example.data.Sm2
+import com.example.data.formatCardRevisionBadge
 import com.example.data.formatRelativeRevision
+import com.example.data.parseBulkCardLines
 import com.example.notifications.ReminderScheduler
 import com.example.ui.components.PearlescentSquircleBadge
 import com.example.ui.components.subjectIcon
-import com.example.ui.theme.CardColorTheme
+import com.example.ui.theme.CardPaletteStyle
+import com.example.ui.theme.LocalAnimatedVisibilityScope
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalSharedTransitionScope
+import com.example.ui.theme.pressScale
+import com.example.ui.theme.resolveCardPalette
+import kotlinx.coroutines.launch
 
 private val DeckOverviewShape = RoundedCornerShape(24.dp)
 private val DeckDetailPillShape = RoundedCornerShape(999.dp)
 private val DeckCardRowShape = RoundedCornerShape(20.dp)
+private val SwipeDeleteBgColor = Color(0xFFDC2626)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun DeckDetailScreen(
     viewModel: DeckDetailViewModel,
+    initialDeckId: Long = 0L,
+    initialColorKey: String = "mint",
+    sharedSource: String = "home",
     onBack: () -> Unit,
     onStartStudy: (Boolean) -> Unit,
     onAddCard: () -> Unit,
@@ -98,14 +122,18 @@ fun DeckDetailScreen(
     onPlayCard: (Long) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val deck by viewModel.deck.collectAsStateWithLifecycle()
     val cards by viewModel.cards.collectAsStateWithLifecycle()
     val isDark = LocalIsDarkTheme.current
-    val deckPalette = remember(deck?.colorKey) { CardColorTheme.fromKey(deck?.colorKey) }
+    val resolvedColorKey = deck?.colorKey?.ifBlank { initialColorKey } ?: initialColorKey
+    val deckPalette = remember(resolvedColorKey) { resolveCardPalette(resolvedColorKey) }
 
     var query by remember { mutableStateOf("") }
+    var selectedChapter by remember { mutableStateOf("All") }
     var showEditDeckDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showBulkImportDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val now = remember(cards) { System.currentTimeMillis() }
@@ -118,13 +146,47 @@ fun DeckDetailScreen(
         }
         due to mastered
     }
-    val filteredCards = remember(cards, query) {
-        val q = query.trim()
-        if (q.isEmpty()) cards
-        else cards.filter {
-            it.front.contains(q, ignoreCase = true) || it.back.contains(q, ignoreCase = true)
+
+    val availableChapters = remember(cards) {
+        val chapters = cards.mapNotNull { card ->
+            card.chapter.trim().takeIf { it.isNotEmpty() }
+        }.distinct().sorted()
+        if (chapters.isEmpty()) emptyList() else listOf("All") + chapters
+    }
+
+    LaunchedEffect(availableChapters) {
+        if (selectedChapter != "All" && selectedChapter !in availableChapters) {
+            selectedChapter = "All"
         }
     }
+
+    val filteredCards by remember(cards, query, selectedChapter) {
+        derivedStateOf {
+            val q = query.trim()
+            cards.filter { card ->
+                val matchesChapter = selectedChapter == "All" ||
+                    card.chapter.trim().equals(selectedChapter, ignoreCase = true)
+                if (!matchesChapter) return@filter false
+                if (q.isEmpty()) true
+                else card.front.contains(q, ignoreCase = true) ||
+                    card.back.contains(q, ignoreCase = true) ||
+                    card.chapter.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val sharedScope = LocalSharedTransitionScope.current
+    val visibilityScope = LocalAnimatedVisibilityScope.current
+    val effectiveDeckId = deck?.id ?: initialDeckId
+    val overviewSharedModifier = if (sharedScope != null && visibilityScope != null && effectiveDeckId > 0L) {
+        with(sharedScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "deck-$sharedSource-$effectiveDeckId"),
+                animatedVisibilityScope = visibilityScope,
+                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+            )
+        }
+    } else Modifier
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -171,6 +233,15 @@ fun DeckDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showBulkImportDialog = true },
+                        modifier = Modifier.testTag("deck_bulk_import_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UploadFile,
+                            contentDescription = "Bulk import cards"
+                        )
+                    }
                     IconButton(
                         onClick = { showEditDeckDialog = true },
                         modifier = Modifier.testTag("deck_edit_button")
@@ -232,18 +303,20 @@ fun DeckDetailScreen(
                             currentDeck.description
                         )
                     }
-                    val eyebrowText = remember(resolvedCategory, currentDeck?.subject) {
-                        val cleanSubject = currentDeck?.subject.orEmpty().trim()
-                        if (cleanSubject.isNotBlank() && !cleanSubject.equals(resolvedCategory, ignoreCase = true)) {
-                            "${resolvedCategory.uppercase()} • ${cleanSubject.uppercase()}"
-                        } else {
-                            resolvedCategory.uppercase()
-                        }
+                    val eyebrowText = remember(currentDeck) {
+                        if (currentDeck == null) "OTHER"
+                        else DeckCategories.formatEyebrow(
+                            category = currentDeck.category,
+                            subject = currentDeck.subject,
+                            deckName = currentDeck.name,
+                            description = currentDeck.description
+                        )
                     }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(overviewSharedModifier)
                             .clip(DeckOverviewShape)
                             .background(brush = deckPalette.cardBrush(isDark))
                             .border(1.dp, deckPalette.cardBorder(isDark), DeckOverviewShape)
@@ -259,7 +332,7 @@ fun DeckDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 PearlescentSquircleBadge(
-                                    colorTheme = deckPalette,
+                                    palette = deckPalette,
                                     icon = subjectIcon(currentDeck?.subject.orEmpty().ifBlank { resolvedCategory }),
                                     size = 52.dp
                                 )
@@ -363,24 +436,78 @@ fun DeckDetailScreen(
                     }
                 }
 
-                if (cards.size >= 4) {
+                if (cards.isNotEmpty()) {
                     item(key = "search") {
                         CompactSearchBar(
                             query = query,
                             onQueryChange = { query = it },
-                            placeholder = "Filter cards...",
+                            placeholder = "Search question, answer, or chapter...",
                             modifier = Modifier.testTag("deck_search_input")
                         )
                     }
                 }
 
+                if (availableChapters.isNotEmpty()) {
+                    item(key = "chapter_filters") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            availableChapters.forEach { chapterLabel ->
+                                val selected = chapterLabel == selectedChapter
+                                Surface(
+                                    shape = DeckDetailPillShape,
+                                    color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.2.dp,
+                                        if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(DeckDetailPillShape)
+                                        .clickable(role = Role.Tab) { selectedChapter = chapterLabel }
+                                        .testTag("chapter_filter_chip_$chapterLabel")
+                                ) {
+                                    Text(
+                                        text = chapterLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "cards_header") {
-                    Text(
-                        text = "Flashcards (${filteredCards.size})",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectedChapter == "All") {
+                                "Flashcards (${filteredCards.size})"
+                            } else {
+                                "$selectedChapter (${filteredCards.size})"
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (cards.isNotEmpty()) {
+                            Text(
+                                text = "Swipe left to delete",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 if (filteredCards.isEmpty()) {
@@ -408,9 +535,21 @@ fun DeckDetailScreen(
                                     text = if (cards.isEmpty()) "No cards yet" else "No matching cards",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
+                                val emptyHint = remember(cards.isEmpty()) {
+                                    if (cards.isEmpty()) {
+                                        buildAnnotatedString {
+                                            append("Tap ")
+                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Add Card") }
+                                            append(" to create a flashcard with its own chapter, color, and reminder.")
+                                        }
+                                    } else {
+                                        buildAnnotatedString {
+                                            append("Try another chapter or search term.")
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = if (cards.isEmpty()) "Tap Add Card to create a flashcard with its own color and reminder."
-                                    else "Try another search term.",
+                                    text = emptyHint,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -423,18 +562,33 @@ fun DeckDetailScreen(
                         key = { it.id },
                         contentType = { "card" }
                     ) { card ->
-                        val deckColorKey = deck?.colorKey
+                        val deckColorKey = resolvedColorKey
                         val cardPalette = remember(card.colorKey, deckColorKey) {
-                            CardColorTheme.fromKey(card.colorKey.ifBlank { deckColorKey })
+                            resolveCardPalette(card.colorKey.ifBlank { deckColorKey })
                         }
-                        PearlescentCardRow(
-                            card = card,
-                            palette = cardPalette,
-                            isDark = isDark,
-                            nowMs = now,
-                            onClick = { onEditCard(card.id) },
-                            onPlayClick = { onPlayCard(card.id) }
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            SwipeableCardRow(
+                                card = card,
+                                palette = cardPalette,
+                                isDark = isDark,
+                                nowMs = now,
+                                onClick = { onEditCard(card.id) },
+                                onPlayClick = { onPlayCard(card.id) },
+                                onDelete = {
+                                    viewModel.deleteCard(context, card)
+                                    scope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = "Card deleted",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            viewModel.restoreCard(context, card)
+                                        }
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -454,6 +608,24 @@ fun DeckDetailScreen(
             onConfirm = { newName, newDesc, newSubject, newCategory, newColor ->
                 viewModel.updateDeck(newName, newDesc, newSubject, newCategory, newColor)
                 showEditDeckDialog = false
+            }
+        )
+    }
+
+    if (showBulkImportDialog) {
+        BulkImportDialog(
+            defaultChapter = if (selectedChapter != "All") selectedChapter else "",
+            onDismiss = { showBulkImportDialog = false },
+            onImport = { pairs, chapter ->
+                showBulkImportDialog = false
+                viewModel.bulkImportCards(pairs, chapter) { count ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = "Imported $count card${if (count == 1) "" else "s"}",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
             }
         )
     }
@@ -484,6 +656,140 @@ fun DeckDetailScreen(
 }
 
 @Composable
+private fun SwipeableCardRow(
+    card: CardEntity,
+    palette: CardPaletteStyle,
+    isDark: Boolean,
+    nowMs: Long,
+    onClick: () -> Unit,
+    onPlayClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState()
+
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            onDelete()
+            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+        }
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(DeckCardRowShape)
+                    .background(SwipeDeleteBgColor)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Delete",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = "Delete card",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        },
+        content = {
+            PearlescentCardRow(
+                card = card,
+                palette = palette,
+                isDark = isDark,
+                nowMs = nowMs,
+                onClick = onClick,
+                onPlayClick = onPlayClick
+            )
+        }
+    )
+}
+
+@Composable
+private fun BulkImportDialog(
+    defaultChapter: String,
+    onDismiss: () -> Unit,
+    onImport: (pairs: List<Pair<String, String>>, chapter: String) -> Unit
+) {
+    var rawText by remember { mutableStateOf("") }
+    var chapter by remember(defaultChapter) { mutableStateOf(defaultChapter) }
+    val validPairs by remember(rawText) {
+        derivedStateOf { parseBulkCardLines(rawText) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Bulk import cards", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Paste one card per line as Question | Answer. Lines without | are skipped.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = chapter,
+                    onValueChange = { chapter = it },
+                    label = { Text("Chapter (optional)") },
+                    placeholder = { Text("e.g., Chapter 2") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bulk_import_chapter_input")
+                )
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    placeholder = { Text("What is mitosis? | Cell division\nSI unit of force | Newton") },
+                    minLines = 5,
+                    maxLines = 10,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bulk_import_text_input")
+                )
+                Text(
+                    text = "${validPairs.size} valid card${if (validPairs.size == 1) "" else "s"} detected",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (validPairs.isNotEmpty()) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onImport(validPairs, chapter.trim()) },
+                enabled = validPairs.isNotEmpty(),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("bulk_import_confirm_button")
+            ) {
+                Text("Import (${validPairs.size})", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
 private fun MiniDeckStat(
     label: String,
     value: String,
@@ -507,7 +813,7 @@ private fun MiniDeckStat(
 @Composable
 private fun PearlescentCardRow(
     card: CardEntity,
-    palette: CardColorTheme,
+    palette: CardPaletteStyle,
     isDark: Boolean,
     nowMs: Long,
     onClick: () -> Unit,
@@ -516,6 +822,9 @@ private fun PearlescentCardRow(
     val isDue = card.dueDate <= nowMs
     val onCardAccent = palette.onCardAccent(isDark)
     val badgeText = if (isDue) "Due" else Sm2.formatInterval(card.intervalDays)
+    val revisionStatus = remember(card.lastReviewedAt, card.repetitions, nowMs) {
+        formatCardRevisionBadge(card.lastReviewedAt, card.repetitions, nowMs)
+    }
     val reminderLabel = remember(
         card.reminderEnabled,
         card.reminderHour,
@@ -534,6 +843,7 @@ private fun PearlescentCardRow(
     }
 
     val titleInk = palette.onCardTitle(isDark)
+    val subtitleInk = palette.onCardSubtitle(isDark)
     val frostedBg = palette.frostedPillBg(isDark)
     val frostedBorder = palette.frostedPillBorder(isDark)
     val shape = DeckCardRowShape
@@ -543,6 +853,7 @@ private fun PearlescentCardRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(rowInteractionSource)
             .clip(shape)
             .background(brush = palette.cardBrush(isDark))
             .border(1.dp, palette.cardBorder(isDark), shape)
@@ -565,6 +876,23 @@ private fun PearlescentCardRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (card.chapter.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .border(1.dp, frostedBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = card.chapter.trim(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = titleInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Text(
                     text = card.front,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -572,7 +900,17 @@ private fun PearlescentCardRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (card.back.isNotBlank()) {
+                    Text(
+                        text = card.back,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = subtitleInk,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -587,6 +925,19 @@ private fun PearlescentCardRow(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (isDue) onCardAccent else titleInk
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(frostedBg)
+                            .border(1.dp, frostedBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = revisionStatus,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = subtitleInk
                         )
                     }
                     if (reminderLabel != null) {
@@ -617,6 +968,7 @@ private fun PearlescentCardRow(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp)
+                .pressScale(playInteractionSource, pressed = 0.90f)
                 .minimumInteractiveComponentSize()
                 .size(42.dp)
                 .clip(CircleShape)
