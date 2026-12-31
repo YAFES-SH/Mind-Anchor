@@ -146,9 +146,14 @@ jobs:
               grep -n -E "FAILED|FAILURE:|Execution failed|What went wrong|error:|Keystore|keystore file|not found|Caused by:|Could not" "$f" | head -n 60
               echo '```'
               echo ""
-              echo "### $f — last 80 lines"
+              echo "### $f — first 70 lines"
               echo '```text'
-              tail -n 80 "$f"
+              head -n 70 "$f"
+              echo '```'
+              echo ""
+              echo "### $f — last 30 lines"
+              echo '```text'
+              tail -n 30 "$f"
               echo '```'
             done
           } > diag/body.md || true

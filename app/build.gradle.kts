@@ -1,4 +1,9 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+// Imported explicitly (rather than java.io.File etc.) because in Gradle Kotlin DSL
+// scripts `java` resolves to the Java plugin extension accessor, shadowing the package.
+import java.io.File
+import java.security.KeyStore
+import java.util.Collections
 
 plugins {
   alias(libs.plugins.android.application)
