@@ -77,13 +77,28 @@ jobs:
             echo "::error::Decoded upload-key.jks is empty. Re-encode your .jks keystore as base64 without extra text."
             exit 1
           fi
+          # Preflight: fail fast with a clear message if KEYSTORE_PASSWORD cannot open the
+          # decoded keystore, instead of a cryptic KeytoolException at packageRelease time.
+          # The alias list is printed for diagnostics (aliases are not secret); Gradle
+          # auto-detects the alias when the keystore holds exactly one key.
+          if ! KEYSTORE_INFO=$(keytool -list -keystore "${{ runner.temp }}/upload-key.jks" -storepass "$KEYSTORE_PASSWORD" 2>&1); then
+            echo "::error::Decoded upload keystore could not be opened with KEYSTORE_PASSWORD. Check the RELEASE_KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets."
+            echo "$KEYSTORE_INFO"
+            exit 1
+          fi
+          echo "Upload keystore contains:"
+          echo "$KEYSTORE_INFO" | grep -E '^[A-Za-z0-9._-]+,' || echo "$KEYSTORE_INFO" | head -n 5
 
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease -PGITHUB_REPO="${{ github.repository }}"
+          # Optional: set the KEY_ALIAS secret only if the keystore holds multiple keys.
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        # Signing is configured from env vars + the keystore contents, so bypass the
+        # configuration cache (gradle.properties enables it) to avoid stale signing config.
+        run: ./gradlew :app:assembleRelease --no-configuration-cache -PGITHUB_REPO="${{ github.repository }}"
 
       - name: Prepare release assets & checksums
         id: asset

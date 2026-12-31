@@ -35,24 +35,26 @@ jobs:
           run_build() {
             name="$1"; shift
             echo "===== $name ====="
-            "$@" --no-configuration-cache --stacktrace > "diag/${name}.log" 2>&1
+            "$@" > "diag/${name}.log" 2>&1
             ec=$?
             echo "${name}_EXIT=${ec}" >> diag/results.txt
             echo "${name}_EXIT=${ec}"
           }
 
           # 1) Plain local-style debug build (no keystore env, fresh clone state)
-          run_build assembleDebug ./gradlew :app:assembleDebug
+          run_build assembleDebug ./gradlew :app:assembleDebug --no-configuration-cache --stacktrace
 
-          # 2) Release build signed with a throwaway keystore (alias "upload")
-          keytool -genkeypair -keystore "$RUNNER_TEMP/test-upload.jks" -alias upload \
-            -storepass teststorepass -keypass testkeypass -keyalg RSA -keysize 2048 \
+          # 2) Release build signed with a throwaway keystore whose alias is deliberately
+          #    NOT "upload" (and no KEY_ALIAS env) to prove alias auto-detection works.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test-upload.jks" -alias diagnose-key \
+            -storepass testpass -keypass testpass -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=APK Diagnose,O=Test,C=US" -noprompt
-          KEYSTORE_PATH="$RUNNER_TEMP/test-upload.jks" STORE_PASSWORD=teststorepass KEY_PASSWORD=testkeypass \
-            run_build assembleReleaseTestKeystore ./gradlew :app:assembleRelease
+          export KEYSTORE_PATH="$RUNNER_TEMP/test-upload.jks" STORE_PASSWORD=testpass KEY_PASSWORD=testpass
+          run_build assembleReleaseTestKeystore ./gradlew :app:assembleRelease --no-configuration-cache --stacktrace
+          unset KEYSTORE_PATH STORE_PASSWORD KEY_PASSWORD
 
-          # 3) Plain local-style release build (no keystore env)
-          run_build assembleReleaseNoSecrets ./gradlew :app:assembleRelease
+          # 3) Plain local-style release build (no keystore env) -> unsigned APK, must succeed
+          run_build assembleReleaseNoSecrets ./gradlew :app:assembleRelease --no-configuration-cache --stacktrace
 
           # 4) Release build with the repo's real signing secrets, if configured
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -60,8 +62,11 @@ jobs:
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/upload-key.jks" 2>/dev/null
             keytool -list -keystore "$RUNNER_TEMP/upload-key.jks" -storepass "$KEYSTORE_PASSWORD" > diag/keystore-info.txt 2>&1
             echo "keytool_list_EXIT=${?}" >> diag/results.txt
-            KEYSTORE_PATH="$RUNNER_TEMP/upload-key.jks" STORE_PASSWORD="$KEYSTORE_PASSWORD" KEY_PASSWORD="$KEY_PASSWORD" \
-              run_build assembleReleaseRealSecrets ./gradlew :app:assembleRelease
+            export KEYSTORE_PATH="$RUNNER_TEMP/upload-key.jks" STORE_PASSWORD="$KEYSTORE_PASSWORD" KEY_PASSWORD="$KEY_PASSWORD"
+            run_build assembleReleaseRealSecrets ./gradlew :app:assembleRelease --no-configuration-cache --stacktrace
+            # Same again with the configuration cache enabled (as in gradle.properties)
+            run_build assembleReleaseRealSecretsConfigCache ./gradlew :app:assembleRelease --stacktrace
+            unset KEYSTORE_PATH STORE_PASSWORD KEY_PASSWORD
             rm -f "$RUNNER_TEMP/upload-key.jks"
           else
             echo "real_secrets_present=no" >> diag/results.txt
