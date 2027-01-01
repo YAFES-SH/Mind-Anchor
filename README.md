@@ -4,20 +4,20 @@
   <br /><br />
 
   <p>
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-0F766E?style=for-the-badge" alt="Release v1.0.0" /></a>
+    <a href="https://github.com/YAFES-SH/Mind-Anchor/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-0F766E?style=for-the-badge" alt="Release v1.0.0" /></a>
     <img src="https://img.shields.io/badge/Android-11%2B%20(API%2030--37)-0D9468?style=for-the-badge&logo=android&logoColor=white" alt="Android 11+" />
     <img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
     <img src="https://img.shields.io/badge/License-MIT-1E293B?style=for-the-badge" alt="MIT License" />
   </p>
 
   <p>
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/releases/latest"><strong>Download Latest APK</strong></a>
+    <a href="https://github.com/YAFES-SH/Mind-Anchor/releases/latest"><strong>Download Latest APK</strong></a>
     &nbsp;&nbsp;•&nbsp;&nbsp;
     <a href="CHANGELOG.md">Changelog</a>
     &nbsp;&nbsp;•&nbsp;&nbsp;
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/issues/new?template=bug_report.yml">Report Bug</a>
+    <a href="https://github.com/YAFES-SH/Mind-Anchor/issues/new?template=bug_report.yml">Report Bug</a>
     &nbsp;&nbsp;•&nbsp;&nbsp;
-    <a href="https://github.com/Yafesh-sh/Mind-Anchor/issues/new?template=feature_request.yml">Request Feature</a>
+    <a href="https://github.com/YAFES-SH/Mind-Anchor/issues/new?template=feature_request.yml">Request Feature</a>
   </p>
 </div>
 
@@ -130,9 +130,9 @@ app/src/main/
 
 ## Install
 
-> **Official builds only:** Download Mind Anchor exclusively from the [**GitHub Releases**](https://github.com/Yafesh-sh/Mind-Anchor/releases/latest) page. Every release ships a **signed release APK** (never a `-debug.apk`) along with its **SHA-256 checksum**.
+> **Official builds only:** Download Mind Anchor exclusively from the [**GitHub Releases**](https://github.com/YAFES-SH/Mind-Anchor/releases/latest) page. Every release ships a **signed release APK** (never a `-debug.apk`) along with its **SHA-256 checksum**.
 
-1. Open [**Releases**](https://github.com/Yafesh-sh/Mind-Anchor/releases/latest) on your Android 11+ phone.
+1. Open [**Releases**](https://github.com/YAFES-SH/Mind-Anchor/releases/latest) on your Android 11+ phone.
 2. Download `MindAnchor-*.apk` (plus optional `SHA256SUMS-*.txt` to verify).
 3. Tap the downloaded file and allow installation when prompted.
 4. *(Optional)* Verify the file hash against the SHA-256 printed in the release notes.
@@ -143,7 +143,7 @@ app/src/main/
 
 ```bash
 # 1. Clone
-git clone https://github.com/Yafesh-sh/Mind-Anchor.git
+git clone https://github.com/YAFES-SH/Mind-Anchor.git
 cd Mind-Anchor
 
 # 2. Run local unit tests
