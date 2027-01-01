@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'App version / release tag (e.g. v1.0.2, v1.0.4)'
         required: true
         type: string
-        default: 'v1.0.0'
+        default: 'v1.0.2'
       prerelease:
         description: 'Mark as pre-release'
         required: false
@@ -41,6 +41,7 @@ jobs:
             RAW_TAG="${GITHUB_REF_NAME}"
             PRERELEASE="false"
           fi
+          RAW_TAG="$(printf '%s' "$RAW_TAG" | tr -d '[:space:]')"
           CLEAN_VER="${RAW_TAG#v}"
           CLEAN_VER="${CLEAN_VER#V}"
           CORE_VER="${CLEAN_VER%%[-+]*}"
@@ -50,7 +51,7 @@ jobs:
           V_MINOR="${V_MINOR:-0}"
           V_PATCH="${V_PATCH:-0}"
           if ! [[ "$V_MAJOR" =~ ^[0-9]+$ && "$V_MINOR" =~ ^[0-9]+$ && "$V_PATCH" =~ ^[0-9]+$ ]]; then
-            echo "::error::Release tag '${RAW_TAG}' must follow numeric semver (e.g. v1.0.0, v1.0.1)."
+            echo "::error::Release tag '${RAW_TAG}' must follow numeric semver (e.g. v1.0.0, v1.0.4)."
             exit 1
           fi
           if [ "$V_MINOR" -ge 100 ] || [ "$V_PATCH" -ge 100 ]; then
@@ -62,8 +63,13 @@ jobs:
           if [ "$VERSION_CODE" -le 0 ]; then
             VERSION_CODE=1
           fi
-          echo "Using release tag=${RAW_TAG}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
-          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          if [[ "$RAW_TAG" == v* ]]; then
+            TAG="$RAW_TAG"
+          else
+            TAG="v${VERSION_NAME}"
+          fi
+          echo "Using release tag=${TAG}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"

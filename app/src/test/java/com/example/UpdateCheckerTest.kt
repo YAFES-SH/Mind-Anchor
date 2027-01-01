@@ -37,16 +37,22 @@ class UpdateCheckerTest {
             ### Added
             - **Progress bar** for APK downloads
             Notes summary line
+            ```bash
+            sha256sum -c SHA256SUMS-1.0.2.txt
+            ```
         """.trimIndent()
         val blocks = UpdateChecker.parseReleaseNotes(sample)
-        assertEquals(3, blocks.size)
+        assertEquals(4, blocks.size)
         assertTrue(blocks[0] is ReleaseNoteBlock.Heading)
         assertTrue(blocks[1] is ReleaseNoteBlock.Bullet)
         assertTrue(blocks[2] is ReleaseNoteBlock.Paragraph)
+        val codeBlock = blocks[3] as ReleaseNoteBlock.CodeBlock
+        assertEquals("bash", codeBlock.language)
+        assertEquals("sha256sum -c SHA256SUMS-1.0.2.txt", codeBlock.code)
 
         val bundled = UpdateChecker.bundledChangelog()
         assertTrue(bundled.isFallback)
-        assertEquals("Release v1.0.0", bundled.title)
+        assertEquals("Release v1.0.2", bundled.title)
         assertTrue(UpdateChecker.parseReleaseNotes(bundled.body).isNotEmpty())
 
         val bundledNext = UpdateChecker.bundledChangelog(currentVersion = "1.0.1")

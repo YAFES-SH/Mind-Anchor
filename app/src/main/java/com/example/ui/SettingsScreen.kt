@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Face
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -64,8 +66,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -460,11 +466,57 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item(key = "title", contentType = "header") {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        FilledTonalIconButton(
+                            onClick = {
+                                val repoUrl = if (UpdateChecker.isRepoConfigured(BuildConfig.GITHUB_REPO)) {
+                                    "https://github.com/${BuildConfig.GITHUB_REPO.trim()}/releases/latest"
+                                } else ""
+                                val shareBody = buildString {
+                                    append("Check out Mind Anchor — an offline, ad-free flashcard app with spaced repetition and chapter organization.")
+                                    if (repoUrl.isNotEmpty()) {
+                                        append("\n\nDownload: ")
+                                        append(repoUrl)
+                                    }
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Mind Anchor")
+                                    putExtra(Intent.EXTRA_TEXT, shareBody)
+                                }
+                                onBeforeExternalActivity()
+                                try {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Mind Anchor"))
+                                } catch (_: ActivityNotFoundException) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("No app available to share right now.")
+                                    }
+                                }
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("settings_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share Mind Anchor",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
 
                 // 1. Local Profile Card (follows Android 12+ dynamic system color)
@@ -1670,11 +1722,15 @@ private fun AboutMindAnchorDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = {
                                 if (repoConfigured) onOpenRepo(repoUrl) else onOpenReleaseNotes()
                             },
                             shape = SettingsPillShape,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.35f else 0.25f)
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -1686,7 +1742,10 @@ private fun AboutMindAnchorDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (repoConfigured) "GitHub" else "What's new")
+                            Text(
+                                text = if (repoConfigured) "GitHub" else "What's new",
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                         Button(
                             onClick = onDismiss,
@@ -1779,17 +1838,20 @@ private fun formatInlineMarkdown(text: String, codeBgColor: Color, boldColor: Co
                         i++
                     }
                 }
-                text[i] == '`' -> {
+                text[i] == '`' && !text.startsWith("```", i) -> {
                     val end = text.indexOf('`', i + 1)
                     if (end != -1) {
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = FontFamily.Monospace,
-                                background = codeBgColor,
-                                fontWeight = FontWeight.Medium
-                            )
-                        ) {
-                            append(" ${text.substring(i + 1, end)} ")
+                        val content = text.substring(i + 1, end)
+                        if (content.isNotEmpty()) {
+                            withStyle(
+                                SpanStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    background = codeBgColor,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            ) {
+                                append(" $content ")
+                            }
                         }
                         i = end + 1
                     } else {
@@ -1922,14 +1984,66 @@ private fun ReleaseNotesDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    is ReleaseNoteBlock.CodeBlock -> {
+                                        val blockContext = LocalContext.current
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = codeBg.copy(alpha = if (isDark) 0.9f else 0.75f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 12.dp, end = 2.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = block.language.ifBlank { "code" }.uppercase(),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    IconButton(
+                                                        onClick = {
+                                                            val cm = blockContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                            cm.setPrimaryClip(ClipData.newPlainText("Command", block.code))
+                                                        },
+                                                        modifier = Modifier.size(48.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.ContentCopy,
+                                                            contentDescription = "Copy command",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = block.code,
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState())
+                                                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                         if (result.sourceUrl.startsWith("https://")) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = { onOpenLink(result.sourceUrl) },
                                 shape = SettingsPillShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.35f else 0.25f)
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
@@ -1940,7 +2054,7 @@ private fun ReleaseNotesDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Open on GitHub")
+                                Text("Open on GitHub", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

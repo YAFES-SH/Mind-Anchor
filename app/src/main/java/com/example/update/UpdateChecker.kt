@@ -55,6 +55,7 @@ sealed class ReleaseNoteBlock {
     data class Heading(val text: String) : ReleaseNoteBlock()
     data class Bullet(val text: String) : ReleaseNoteBlock()
     data class Paragraph(val text: String) : ReleaseNoteBlock()
+    data class CodeBlock(val language: String, val code: String) : ReleaseNoteBlock()
 }
 
 sealed class UpdateDownloadState {
@@ -81,7 +82,7 @@ object UpdateChecker {
     private const val UPDATES_DIR = "updates"
     private const val APK_MIME = "application/vnd.android.package-archive"
 
-    const val BUNDLED_VERSION_TAG = "v1.0.0"
+    const val BUNDLED_VERSION_TAG = "v1.0.2"
 
     val BUNDLED_RELEASE_NOTES = """
         ### Added
@@ -115,24 +116,52 @@ object UpdateChecker {
 
     fun parseReleaseNotes(markdown: String): List<ReleaseNoteBlock> {
         val blocks = mutableListOf<ReleaseNoteBlock>()
+        var inCodeBlock = false
+        var codeLang = ""
+        val codeLines = mutableListOf<String>()
+
+        fun flushCodeBlock() {
+            val code = codeLines.joinToString("\n").trimEnd()
+            if (code.isNotBlank()) {
+                blocks += ReleaseNoteBlock.CodeBlock(language = codeLang, code = code)
+            }
+            codeLines.clear()
+            codeLang = ""
+            inCodeBlock = false
+        }
+
         for (rawLine in markdown.lines()) {
-            val line = rawLine.trim()
-            if (line.isEmpty() || line.startsWith("---")) continue
+            val trimmed = rawLine.trim()
+            if (trimmed.startsWith("```")) {
+                if (inCodeBlock) {
+                    flushCodeBlock()
+                } else {
+                    inCodeBlock = true
+                    codeLang = trimmed.removePrefix("```").trim()
+                }
+                continue
+            }
+            if (inCodeBlock) {
+                codeLines += rawLine
+                continue
+            }
+            if (trimmed.isEmpty() || trimmed.startsWith("---")) continue
             when {
-                line.startsWith("#") -> {
-                    val heading = line.trimStart('#').trim()
+                trimmed.startsWith("#") -> {
+                    val heading = trimmed.trimStart('#').trim()
                     if (heading.isNotEmpty()) blocks += ReleaseNoteBlock.Heading(heading)
                 }
-                line.startsWith("- ") || line.startsWith("* ") -> {
-                    val item = line.drop(2).trim()
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    val item = trimmed.drop(2).trim()
                     if (item.isNotEmpty()) blocks += ReleaseNoteBlock.Bullet(item)
                 }
                 else -> {
-                    val cleaned = line.removePrefix("> ").trim()
+                    val cleaned = trimmed.removePrefix("> ").trim()
                     if (cleaned.isNotEmpty()) blocks += ReleaseNoteBlock.Paragraph(cleaned)
                 }
             }
         }
+        if (inCodeBlock) flushCodeBlock()
         return blocks
     }
 
