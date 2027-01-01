@@ -6,7 +6,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class UpdateCheckerTest {
     @Test
     fun comparesNumericDottedVersionsCorrectly() {
@@ -71,5 +76,25 @@ class UpdateCheckerTest {
         assertEquals("v1.0.1", UpdateChecker.formatVersionTag("1.0.1"))
         assertEquals("v1.0.1", UpdateChecker.formatVersionTag("v1.0.1"))
         assertEquals("v1.2.0", UpdateChecker.formatVersionTag("v1.2"))
+    }
+
+    @Test
+    fun selectsAndSortsAllPublishedReleases() {
+        val json = """
+            [
+              {"tag_name":"v1.0.1","body":"Old","html_url":"https://example.com/101","prerelease":false,"draft":false},
+              {"tag_name":"v1.0.5","body":"Draft","html_url":"https://example.com/105","prerelease":false,"draft":true},
+              {"tag_name":"v1.0.4","body":"Beta","html_url":"https://example.com/104","prerelease":true,"draft":false},
+              {"tag_name":"v1.0.2","body":"New","html_url":"https://example.com/102","prerelease":false,"draft":false}
+            ]
+        """.trimIndent()
+        val entries = UpdateChecker.selectReleasesFromJson(json, currentVersion = "1.0.2")
+        assertEquals(3, entries.size)
+        assertEquals("v1.0.4", entries[0].tag)
+        assertEquals("Pre-release", entries[0].badgeLabel)
+        assertEquals("v1.0.2", entries[1].tag)
+        assertEquals("Latest · Installed", entries[1].badgeLabel)
+        assertEquals("v1.0.1", entries[2].tag)
+        assertEquals("GitHub Release", entries[2].badgeLabel)
     }
 }

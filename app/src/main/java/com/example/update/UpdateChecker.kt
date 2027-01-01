@@ -39,13 +39,22 @@ sealed class UpdateCheckResult {
     data class Error(val message: String) : UpdateCheckResult()
 }
 
+data class ReleaseNoteEntry(
+    val tag: String,
+    val title: String,
+    val body: String,
+    val htmlUrl: String,
+    val badgeLabel: String
+)
+
 sealed class ChangelogResult {
     data class Loaded(
         val title: String,
         val body: String,
         val sourceUrl: String = "",
         val badgeLabel: String = "GitHub Release",
-        val isFallback: Boolean = false
+        val isFallback: Boolean = false,
+        val releases: List<ReleaseNoteEntry> = emptyList()
     ) : ChangelogResult()
     data class NotConfigured(val message: String) : ChangelogResult()
     data class Error(val message: String) : ChangelogResult()
@@ -397,6 +406,50 @@ object UpdateChecker {
         }
     }
 
+    fun selectReleasesFromJson(rawJsonArray: String, currentVersion: String, fallbackUrl: String = ""): List<ReleaseNoteEntry> {
+        val array = org.json.JSONArray(rawJsonArray)
+        data class Parsed(
+            val tag: String,
+            val body: String,
+            val htmlUrl: String,
+            val isPrerelease: Boolean
+        )
+        val parsed = mutableListOf<Parsed>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            if (obj.optBoolean("draft", false)) continue
+            val rawTag = obj.optString("tag_name", "").trim()
+            if (rawTag.isEmpty()) continue
+            val displayTag = formatVersionTag(rawTag)
+            val body = obj.optString("body", "").trim().ifBlank { BUNDLED_RELEASE_NOTES }
+            val htmlUrl = obj.optString("html_url", fallbackUrl).ifBlank { fallbackUrl }
+            val isPrerelease = obj.optBoolean("prerelease", false)
+            parsed += Parsed(displayTag, body, htmlUrl, isPrerelease)
+        }
+        val sorted = parsed.sortedWith { a, b -> compareVersions(b.tag, a.tag) }
+        val latestStableTag = sorted.firstOrNull { !it.isPrerelease }?.tag
+        val normalizedCurrent = normalizeVersion(currentVersion)
+
+        return sorted.map { item ->
+            val isCurrent = compareVersions(item.tag, normalizedCurrent) == 0
+            val badge = when {
+                item.isPrerelease && isCurrent -> "Pre-release · Installed"
+                item.isPrerelease -> "Pre-release"
+                item.tag == latestStableTag && isCurrent -> "Latest · Installed"
+                item.tag == latestStableTag -> "Latest on GitHub"
+                isCurrent -> "Installed"
+                else -> "GitHub Release"
+            }
+            ReleaseNoteEntry(
+                tag = item.tag,
+                title = "Release ${item.tag}",
+                body = item.body,
+                htmlUrl = item.htmlUrl,
+                badgeLabel = badge
+            )
+        }
+    }
+
     suspend fun fetchChangelog(
         changelogUrl: String,
         githubRepo: String,
@@ -415,7 +468,7 @@ object UpdateChecker {
             val targetUrl = if (useCustomUrl) {
                 changelogUrl.trim()
             } else {
-                "https://api.github.com/repos/${githubRepo.trim()}/releases/latest"
+                "https://api.github.com/repos/${githubRepo.trim()}/releases?per_page=15"
             }
             connection = openWithRedirects(
                 startUrl = targetUrl,
@@ -434,18 +487,16 @@ object UpdateChecker {
             }
             val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
             if (!useCustomUrl) {
-                val json = JSONObject(raw)
-                val rawTag = json.optString("tag_name", "").trim()
-                val displayTag = if (rawTag.isNotEmpty()) formatVersionTag(rawTag) else "Latest release"
-                val notes = json.optString("body", "").trim()
-                    .ifBlank { BUNDLED_RELEASE_NOTES }
-                val htmlUrl = json.optString("html_url", repoUrl)
+                val entries = selectReleasesFromJson(raw, currentVersion = currentVersion, fallbackUrl = repoUrl)
+                val top = entries.firstOrNull()
+                    ?: return@withContext bundledChangelog(sourceUrl = repoUrl, currentVersion = currentTag)
                 ChangelogResult.Loaded(
-                    title = "Release $displayTag",
-                    body = notes,
-                    sourceUrl = htmlUrl,
-                    badgeLabel = "Latest on GitHub",
-                    isFallback = false
+                    title = top.title,
+                    body = top.body,
+                    sourceUrl = top.htmlUrl,
+                    badgeLabel = top.badgeLabel,
+                    isFallback = false,
+                    releases = entries
                 )
             } else {
                 ChangelogResult.Loaded(

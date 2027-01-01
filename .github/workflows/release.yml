@@ -256,7 +256,18 @@ jobs:
           body_path: release-notes.md
           generate_release_notes: false
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
           files: release-assets/*
+
+      - name: Write release summary
+        run: |
+          {
+            echo "### Published Mind Anchor v${{ steps.meta.outputs.version_name }}"
+            echo "- **Tag:** \`${{ steps.meta.outputs.tag }}\`"
+            echo "- **versionName:** \`${{ steps.meta.outputs.version_name }}\`"
+            echo "- **versionCode:** \`${{ steps.meta.outputs.version_code }}\`"
+            echo "- **Prerelease:** \`${{ steps.meta.outputs.prerelease }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary keystore
         if: always()

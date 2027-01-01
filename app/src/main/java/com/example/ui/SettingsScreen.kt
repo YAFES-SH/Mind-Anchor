@@ -68,6 +68,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +91,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -1880,6 +1882,13 @@ private fun ReleaseNotesDialog(
     val primary = MaterialTheme.colorScheme.primary
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     val boldInk = MaterialTheme.colorScheme.onSurface
+    val releases = (result as? ChangelogResult.Loaded)?.releases.orEmpty()
+    var selectedReleaseIdx by remember(result) { mutableIntStateOf(0) }
+    val activeRelease = releases.getOrNull(selectedReleaseIdx)
+    val activeTitle = activeRelease?.title ?: (result as? ChangelogResult.Loaded)?.title ?: "Release notes"
+    val activeBadge = activeRelease?.badgeLabel ?: (result as? ChangelogResult.Loaded)?.badgeLabel.orEmpty()
+    val activeBody = activeRelease?.body ?: (result as? ChangelogResult.Loaded)?.body.orEmpty()
+    val activeUrl = activeRelease?.htmlUrl ?: (result as? ChangelogResult.Loaded)?.sourceUrl.orEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1896,18 +1905,14 @@ private fun ReleaseNotesDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val heading = when (result) {
-                    is ChangelogResult.Loaded -> result.title
-                    else -> "Release notes"
-                }
-                Text(heading, textAlign = TextAlign.Center)
-                if (result is ChangelogResult.Loaded) {
+                Text(activeTitle, textAlign = TextAlign.Center)
+                if (result is ChangelogResult.Loaded && activeBadge.isNotEmpty()) {
                     Surface(
                         shape = SettingsPillShape,
                         color = primary.copy(alpha = if (isDark) 0.22f else 0.12f)
                     ) {
                         Text(
-                            text = result.badgeLabel,
+                            text = activeBadge,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = primary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -1940,10 +1945,27 @@ private fun ReleaseNotesDialog(
                         )
                     }
                     result is ChangelogResult.Loaded -> {
-                        val blocks = remember(result.body) { UpdateChecker.parseReleaseNotes(result.body) }
+                        if (releases.size > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                releases.forEachIndexed { index, entry ->
+                                    FilterChip(
+                                        selected = index == selectedReleaseIdx,
+                                        onClick = { selectedReleaseIdx = index },
+                                        label = { Text(entry.tag) },
+                                        modifier = Modifier.testTag("release_chip_${entry.tag}")
+                                    )
+                                }
+                            }
+                        }
+                        val blocks = remember(activeBody) { UpdateChecker.parseReleaseNotes(activeBody) }
                         if (blocks.isEmpty()) {
                             Text(
-                                text = result.body,
+                                text = activeBody,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -2035,10 +2057,10 @@ private fun ReleaseNotesDialog(
                                 }
                             }
                         }
-                        if (result.sourceUrl.startsWith("https://")) {
+                        if (activeUrl.startsWith("https://")) {
                             Spacer(modifier = Modifier.height(4.dp))
                             FilledTonalButton(
-                                onClick = { onOpenLink(result.sourceUrl) },
+                                onClick = { onOpenLink(activeUrl) },
                                 shape = SettingsPillShape,
                                 border = BorderStroke(
                                     1.dp,
