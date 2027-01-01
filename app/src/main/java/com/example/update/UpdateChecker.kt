@@ -82,7 +82,7 @@ object UpdateChecker {
     private const val UPDATES_DIR = "updates"
     private const val APK_MIME = "application/vnd.android.package-archive"
 
-    const val BUNDLED_VERSION_TAG = "v1.0.2"
+    const val BUNDLED_VERSION_TAG = "v1.0.0"
 
     val BUNDLED_RELEASE_NOTES = """
         ### Added

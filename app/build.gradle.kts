@@ -21,7 +21,7 @@ android {
       ?.removePrefix("v")
       ?.removePrefix("V")
       ?.takeIf { it.isNotEmpty() }
-      ?: "1.0.2"
+      ?: "1.0.0"
     val versionSuffix = listOf('-', '+')
       .map { sep -> rawVersionName.indexOf(sep) }
       .filter { it >= 0 }

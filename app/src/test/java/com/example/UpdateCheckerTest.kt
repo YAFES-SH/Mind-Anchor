@@ -52,7 +52,7 @@ class UpdateCheckerTest {
 
         val bundled = UpdateChecker.bundledChangelog()
         assertTrue(bundled.isFallback)
-        assertEquals("Release v1.0.2", bundled.title)
+        assertEquals("Release v1.0.0", bundled.title)
         assertTrue(UpdateChecker.parseReleaseNotes(bundled.body).isNotEmpty())
 
         val bundledNext = UpdateChecker.bundledChangelog(currentVersion = "1.0.1")
