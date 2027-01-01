@@ -28,7 +28,8 @@ data class ReleaseInfo(
     val apkFileName: String,
     val apkSizeBytes: Long = 0L,
     val expectedSha256: String = "",
-    val sha256AssetUrl: String = ""
+    val sha256AssetUrl: String = "",
+    val sourceTag: String = ""
 )
 
 sealed class UpdateCheckResult {
@@ -98,13 +99,19 @@ object UpdateChecker {
         - Minimum supported OS set to **Android 11 (API 30)** through **Android 17 (API 37)**.
     """.trimIndent()
 
-    fun bundledChangelog(sourceUrl: String = ""): ChangelogResult.Loaded = ChangelogResult.Loaded(
-        title = "Release $BUNDLED_VERSION_TAG",
-        body = BUNDLED_RELEASE_NOTES,
-        sourceUrl = sourceUrl,
-        badgeLabel = "Built-in · $BUNDLED_VERSION_TAG",
-        isFallback = true
-    )
+    fun bundledChangelog(
+        sourceUrl: String = "",
+        currentVersion: String = BUNDLED_VERSION_TAG
+    ): ChangelogResult.Loaded {
+        val versionTag = formatVersionTag(currentVersion)
+        return ChangelogResult.Loaded(
+            title = "Release $versionTag",
+            body = BUNDLED_RELEASE_NOTES,
+            sourceUrl = sourceUrl,
+            badgeLabel = "Built-in · $versionTag",
+            isFallback = true
+        )
+    }
 
     fun parseReleaseNotes(markdown: String): List<ReleaseNoteBlock> {
         val blocks = mutableListOf<ReleaseNoteBlock>()
@@ -142,7 +149,40 @@ object UpdateChecker {
     }
 
     /**
-     * Compares dotted numeric version strings (e.g. "v1.2.0" vs "1.10").
+     * Normalizes a version string to at least 3-digit semver without a leading "v"
+     * (e.g. "v1.0" -> "1.0.0", "1.0.1" -> "1.0.1", "v1.2-beta.1" -> "1.2.0-beta.1").
+     */
+    fun normalizeVersion(version: String): String {
+        val cleaned = version.trim().removePrefix("v").removePrefix("V")
+        if (cleaned.isEmpty()) return "0.0.0"
+        val suffixStart = listOf('-', '+')
+            .map { cleaned.indexOf(it) }
+            .filter { it >= 0 }
+            .minOrNull()
+        val core = if (suffixStart != null) cleaned.substring(0, suffixStart) else cleaned
+        val suffix = if (suffixStart != null) cleaned.substring(suffixStart) else ""
+        val parts = core.split('.').toMutableList()
+        if (parts.none { part -> part.any(Char::isDigit) }) return cleaned
+        val numericParts = parts.map { part ->
+            part.takeWhile(Char::isDigit).toIntOrNull()?.toString() ?: "0"
+        }.toMutableList()
+        while (numericParts.size < 3) numericParts.add("0")
+        return numericParts.joinToString(".") + suffix
+    }
+
+    /**
+     * Formats any version or release tag as a 3-digit "v"-prefixed tag
+     * (e.g. "1.0" -> "v1.0.0", "v1.0.1" -> "v1.0.1").
+     */
+    fun formatVersionTag(version: String): String {
+        val trimmed = version.trim()
+        if (trimmed.isEmpty()) return BUNDLED_VERSION_TAG
+        val normalized = normalizeVersion(trimmed)
+        return if (normalized.firstOrNull()?.isDigit() == true) "v$normalized" else trimmed
+    }
+
+    /**
+     * Compares dotted numeric version strings (e.g. "v1.2.0" vs "v1.10.0").
      * Returns > 0 if [a] is newer than [b], < 0 if older, 0 if equal.
      */
     fun compareVersions(a: String, b: String): Int {
@@ -298,25 +338,28 @@ object UpdateChecker {
             if (tag.isEmpty()) {
                 return@withContext UpdateCheckResult.Error("Release tag missing from GitHub response.")
             }
-            if (compareVersions(tag, currentVersion) > 0) {
+            val displayTag = formatVersionTag(tag)
+            val normalizedCurrent = normalizeVersion(currentVersion)
+            if (compareVersions(tag, normalizedCurrent) > 0) {
                 if (apkUrl.isEmpty()) {
-                    UpdateCheckResult.Error("Release $tag is published, but no APK file is attached yet.")
+                    UpdateCheckResult.Error("Release $displayTag is published, but no APK file is attached yet.")
                 } else {
                     UpdateCheckResult.UpdateAvailable(
                         release = ReleaseInfo(
-                            versionTag = tag,
+                            versionTag = displayTag,
                             releaseNotes = notes,
                             apkDownloadUrl = apkUrl,
-                            apkFileName = sanitizeFileName(apkName, tag),
+                            apkFileName = sanitizeFileName(apkName, displayTag),
                             apkSizeBytes = apkSize,
                             expectedSha256 = apkDigest,
-                            sha256AssetUrl = shaAssetUrl
+                            sha256AssetUrl = shaAssetUrl,
+                            sourceTag = tag
                         ),
-                        currentVersion = currentVersion
+                        currentVersion = normalizedCurrent
                     )
                 }
             } else {
-                UpdateCheckResult.UpToDate(currentVersion)
+                UpdateCheckResult.UpToDate(normalizedCurrent)
             }
         } catch (_: Exception) {
             UpdateCheckResult.Error("Unable to reach GitHub right now. Check your connection and try again.")
@@ -333,8 +376,9 @@ object UpdateChecker {
         val repoUrl = if (isRepoConfigured(githubRepo)) {
             "https://github.com/${githubRepo.trim()}/releases"
         } else ""
+        val currentTag = formatVersionTag(currentVersion)
         if (!isUrlConfigured(changelogUrl) && !isRepoConfigured(githubRepo)) {
-            return@withContext bundledChangelog()
+            return@withContext bundledChangelog(currentVersion = currentTag)
         }
         var connection: HttpURLConnection? = null
         try {
@@ -352,22 +396,23 @@ object UpdateChecker {
             val code = connection.responseCode
             if (code !in 200..299) {
                 return@withContext if (code == 404) {
-                    bundledChangelog(sourceUrl = repoUrl)
+                    bundledChangelog(sourceUrl = repoUrl, currentVersion = currentTag)
                 } else {
-                    bundledChangelog(sourceUrl = repoUrl).copy(
-                        badgeLabel = "Offline · $BUNDLED_VERSION_TAG"
+                    bundledChangelog(sourceUrl = repoUrl, currentVersion = currentTag).copy(
+                        badgeLabel = "Offline · $currentTag"
                     )
                 }
             }
             val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
             if (!useCustomUrl) {
                 val json = JSONObject(raw)
-                val tag = json.optString("tag_name", "Latest release").ifBlank { "Latest release" }
+                val rawTag = json.optString("tag_name", "").trim()
+                val displayTag = if (rawTag.isNotEmpty()) formatVersionTag(rawTag) else "Latest release"
                 val notes = json.optString("body", "").trim()
                     .ifBlank { BUNDLED_RELEASE_NOTES }
                 val htmlUrl = json.optString("html_url", repoUrl)
                 ChangelogResult.Loaded(
-                    title = "Release $tag",
+                    title = "Release $displayTag",
                     body = notes,
                     sourceUrl = htmlUrl,
                     badgeLabel = "Latest on GitHub",
@@ -383,8 +428,8 @@ object UpdateChecker {
                 )
             }
         } catch (_: Exception) {
-            bundledChangelog(sourceUrl = repoUrl).copy(
-                badgeLabel = "Offline · $BUNDLED_VERSION_TAG"
+            bundledChangelog(sourceUrl = repoUrl, currentVersion = currentTag).copy(
+                badgeLabel = "Offline · $currentTag"
             )
         } finally {
             connection?.disconnect()

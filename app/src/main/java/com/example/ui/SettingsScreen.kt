@@ -368,7 +368,7 @@ fun SettingsScreen(
             appendLine(details.trim())
             appendLine()
             appendLine("---")
-            appendLine("App: Mind Anchor v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("App: Mind Anchor ${UpdateChecker.formatVersionTag(BuildConfig.VERSION_NAME)} (${BuildConfig.VERSION_CODE})")
             appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
         }
@@ -738,7 +738,7 @@ fun SettingsScreen(
                                             color = primary.copy(alpha = if (isDark) 0.22f else 0.12f)
                                         ) {
                                             Text(
-                                                text = "v${BuildConfig.VERSION_NAME}",
+                                                text = UpdateChecker.formatVersionTag(BuildConfig.VERSION_NAME),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = primary,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -807,7 +807,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
-                                                "You're up to date on v${res.currentVersion}.",
+                                                "You're up to date on ${UpdateChecker.formatVersionTag(res.currentVersion)}.",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                                 color = primary
                                             )
@@ -862,7 +862,7 @@ fun SettingsScreen(
                                                             changelogResult = ChangelogResult.Loaded(
                                                                 title = "Release ${res.release.versionTag}",
                                                                 body = res.release.releaseNotes,
-                                                                sourceUrl = "https://github.com/${BuildConfig.GITHUB_REPO.trim()}/releases/tag/${res.release.versionTag}",
+                                                                sourceUrl = "https://github.com/${BuildConfig.GITHUB_REPO.trim()}/releases/tag/${res.release.sourceTag.ifBlank { res.release.versionTag }}",
                                                                 badgeLabel = "New Update",
                                                                 isFallback = false
                                                             )
@@ -1038,7 +1038,7 @@ fun SettingsScreen(
                         SettingsActionRow(
                             icon = Icons.Rounded.NewReleases,
                             title = "Release notes",
-                            subtitle = "What's new in v${BuildConfig.VERSION_NAME} & latest releases",
+                            subtitle = "What's new in ${UpdateChecker.formatVersionTag(BuildConfig.VERSION_NAME)} & latest releases",
                             onClick = onReleaseNotesClick,
                             showChevron = true,
                             testTag = "release_notes_row"
@@ -1597,7 +1597,7 @@ private fun AboutMindAnchorDialog(
                             color = primary.copy(alpha = if (isDark) 0.22f else 0.12f)
                         ) {
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
+                                text = "${UpdateChecker.formatVersionTag(BuildConfig.VERSION_NAME)}  •  Build ${BuildConfig.VERSION_CODE}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = primary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -1653,7 +1653,7 @@ private fun AboutMindAnchorDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            AboutMetaRow(label = "Version", value = "v${BuildConfig.VERSION_NAME}")
+                            AboutMetaRow(label = "Version", value = UpdateChecker.formatVersionTag(BuildConfig.VERSION_NAME))
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             AboutMetaRow(label = "Minimum OS", value = "Android 11 (API 30)+")
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

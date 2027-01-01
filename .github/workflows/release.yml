@@ -35,13 +35,37 @@ jobs:
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+            RAW_TAG="${{ github.event.inputs.tag }}"
             PRERELEASE="${{ github.event.inputs.prerelease }}"
           else
-            TAG="${GITHUB_REF_NAME}"
+            RAW_TAG="${GITHUB_REF_NAME}"
             PRERELEASE="false"
           fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          CLEAN_VER="${RAW_TAG#v}"
+          CLEAN_VER="${CLEAN_VER#V}"
+          CORE_VER="${CLEAN_VER%%[-+]*}"
+          SUFFIX="${CLEAN_VER#"$CORE_VER"}"
+          IFS='.' read -r V_MAJOR V_MINOR V_PATCH _ <<< "$CORE_VER"
+          V_MAJOR="${V_MAJOR:-0}"
+          V_MINOR="${V_MINOR:-0}"
+          V_PATCH="${V_PATCH:-0}"
+          if ! [[ "$V_MAJOR" =~ ^[0-9]+$ && "$V_MINOR" =~ ^[0-9]+$ && "$V_PATCH" =~ ^[0-9]+$ ]]; then
+            echo "::error::Release tag '${RAW_TAG}' must follow numeric semver (e.g. v1.0.0, v1.0.1)."
+            exit 1
+          fi
+          if [ "$V_MINOR" -ge 100 ] || [ "$V_PATCH" -ge 100 ]; then
+            echo "::error::Minor and patch versions must be < 100 for versionCode formula (got '${RAW_TAG}')."
+            exit 1
+          fi
+          VERSION_NAME="${V_MAJOR}.${V_MINOR}.${V_PATCH}${SUFFIX}"
+          VERSION_CODE=$(( V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH ))
+          if [ "$VERSION_CODE" -le 0 ]; then
+            VERSION_CODE=1
+          fi
+          echo "Using release tag=${RAW_TAG}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
+          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
@@ -83,15 +107,34 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease -PGITHUB_REPO="${{ github.repository }}"
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PGITHUB_REPO="${{ github.repository }}" \
+            -PAPP_VERSION_NAME="${{ steps.meta.outputs.version_name }}" \
+            -PAPP_VERSION_CODE="${{ steps.meta.outputs.version_code }}"
 
       - name: Prepare release assets & checksums
         id: asset
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          VERSION="${TAG#v}"
+          VERSION="${{ steps.meta.outputs.version_name }}"
+          EXPECTED_CODE="${{ steps.meta.outputs.version_code }}"
           mkdir -p release-assets
           APK_SRC=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+
+          AAPT2=$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ]; then
+            BADGING=$("$AAPT2" dump badging "$APK_SRC" | head -n 1)
+            echo "APK metadata: ${BADGING}"
+            if ! printf '%s' "$BADGING" | grep -q "versionName='${VERSION}'"; then
+              echo "::error::Built APK versionName does not match expected '${VERSION}': ${BADGING}"
+              exit 1
+            fi
+            if ! printf '%s' "$BADGING" | grep -q "versionCode='${EXPECTED_CODE}'"; then
+              echo "::error::Built APK versionCode does not match expected '${EXPECTED_CODE}': ${BADGING}"
+              exit 1
+            fi
+          fi
+
           APK_NAME="MindAnchor-${VERSION}.apk"
           SHA_FILE="${APK_NAME}.sha256"
           SUMS_FILE="SHA256SUMS-${VERSION}.txt"
@@ -145,7 +188,7 @@ jobs:
           OTHERS="$(printf '%s\n' "$COMMITS" | grep -viE '^(feat|fix|perf)(\([^)]+\))?:' | sed -E 's/^[a-z]+(\([^)]+\))?:[[:space:]]*/- /' | sed '/^- *$/d' || true)"
 
           {
-            echo "## Mind Anchor ${TAG}"
+            echo "## Mind Anchor v${VERSION}"
             echo ""
             if [ -n "$CHANGELOG_SECTION" ]; then
               echo "### What's New"
@@ -203,7 +246,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Mind Anchor ${{ steps.meta.outputs.tag }}
+          name: Mind Anchor v${{ steps.meta.outputs.version_name }}
           body_path: release-notes.md
           generate_release_notes: false
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}

@@ -48,5 +48,22 @@ class UpdateCheckerTest {
         assertTrue(bundled.isFallback)
         assertEquals("Release v1.0.0", bundled.title)
         assertTrue(UpdateChecker.parseReleaseNotes(bundled.body).isNotEmpty())
+
+        val bundledNext = UpdateChecker.bundledChangelog(currentVersion = "1.0.1")
+        assertEquals("Release v1.0.1", bundledNext.title)
+        assertEquals("Built-in · v1.0.1", bundledNext.badgeLabel)
+    }
+
+    @Test
+    fun normalizesVersionsToThreeDigitSemver() {
+        assertEquals("1.0.0", UpdateChecker.normalizeVersion("1.0"))
+        assertEquals("1.0.0", UpdateChecker.normalizeVersion("v1.0"))
+        assertEquals("1.0.1", UpdateChecker.normalizeVersion("v1.0.1"))
+        assertEquals("2.0.0", UpdateChecker.normalizeVersion("2"))
+        assertEquals("1.2.0-beta.1", UpdateChecker.normalizeVersion("v1.2-beta.1"))
+        assertEquals("v1.0.0", UpdateChecker.formatVersionTag("1.0"))
+        assertEquals("v1.0.1", UpdateChecker.formatVersionTag("1.0.1"))
+        assertEquals("v1.0.1", UpdateChecker.formatVersionTag("v1.0.1"))
+        assertEquals("v1.2.0", UpdateChecker.formatVersionTag("v1.2"))
     }
 }

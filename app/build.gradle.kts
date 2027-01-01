@@ -16,8 +16,35 @@ android {
     applicationId = "com.aistudio.mindanchor.kvrxmp"
     minSdk = 30
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0.0"
+    val rawVersionName = (project.findProperty("APP_VERSION_NAME") as? String)
+      ?.trim()
+      ?.removePrefix("v")
+      ?.removePrefix("V")
+      ?.takeIf { it.isNotEmpty() }
+      ?: "1.0.0"
+    val versionSuffix = listOf('-', '+')
+      .map { sep -> rawVersionName.indexOf(sep) }
+      .filter { it >= 0 }
+      .minOrNull()
+      ?.let { rawVersionName.substring(it) }
+      .orEmpty()
+    val versionCoreParts = rawVersionName
+      .substringBefore('-')
+      .substringBefore('+')
+      .split('.')
+      .map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    val majorVer = versionCoreParts.getOrElse(0) { 1 }
+    val minorVer = versionCoreParts.getOrElse(1) { 0 }
+    val patchVer = versionCoreParts.getOrElse(2) { 0 }
+    val computedVersionName = "$majorVer.$minorVer.$patchVer$versionSuffix"
+    val computedVersionCode = (project.findProperty("APP_VERSION_CODE") as? String)
+      ?.trim()
+      ?.toIntOrNull()
+      ?.takeIf { it > 0 }
+      ?: (majorVer * 10_000 + minorVer * 100 + patchVer).coerceAtLeast(1)
+
+    versionCode = computedVersionCode
+    versionName = computedVersionName
 
     val githubRepo = (project.findProperty("GITHUB_REPO") as? String)?.trim().orEmpty()
     buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
